@@ -1,0 +1,23 @@
+# ---- Python virtual environment (rebuilt from requirements.txt) ----
+.venv/
+
+# ---- Python cache files (auto-generated) ----
+__pycache__/
+*.py[cod]
+
+# ---- Jupyter auto-save checkpoints ----
+.ipynb_checkpoints/
+
+# ---- Large or re-downloadable files: never commit ----
+data/
+checkpoints/
+logs/
+third_party/
+
+# ---- Large binary result files (CSV tables and PNG/PDF plots stay tracked) ----
+results/**/*.pt
+results/**/*.npy
+
+# ---- Windows system files ----
+Thumbs.db
+desktop.ini
