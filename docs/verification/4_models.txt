@@ -1,0 +1,11 @@
+﻿Device: cuda
+
+Loading Standard  (cifar10) ...
+  clean accuracy on 2000 test images: 94.25%
+  peak GPU memory: 691 MB
+
+Loading Hendrycks2020AugMix_ResNeXt  (cifar100) ...
+  clean accuracy on 2000 test images: 78.45%
+  peak GPU memory: 1155 MB
+
+Models loaded and verified.

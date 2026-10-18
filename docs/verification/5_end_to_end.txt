@@ -1,0 +1,29 @@
+﻿==========================================================================================
+1. Loss behaviour near convergence (gradient w.r.t. logits, 10 classes)
+   cross-entropy  p=0.23: 0.8096    p=0.997: 0.0032
+   entropy        p=0.23: 0.1878    p=0.997: 0.0253
+   AACE           p=0.23: 0.2445    p=0.997: 1.0509
+AACE gradient grows with confidence             OK      
+entropy and CE gradients vanish near p=1        OK      
+==========================================================================================
+2. Source model on a real corrupted batch
+source accuracy drops under corruption          OK      24.5% on gaussian noise sev 5 (clean was 94.25%)
+==========================================================================================
+3. BN-only adaptation setup (as in TENT / SAR)
+only BN affine parameters trainable             OK      17,952 of 36,479,194 (0.05%)
+==========================================================================================
+4. One AACE-TTA update
+AACE perturbation gradient finite, non-zero     OK      ||g|| = 5.2112
+BN parameters updated                           OK      total change 8.66e-04
+frozen conv weights unchanged                   OK      
+   mean prediction entropy on the batch: 0.2201 -> 0.2194
+==========================================================================================
+5. Short online stream (5 batches of 200, no reset)
+5 consecutive updates stay finite               OK      
+==========================================================================================
+6. Cost per batch of 200 (averaged over 5 runs, after warm-up)
+   TENT step: 1215 ms   AACE-TTA step: 2442 ms   ratio: 2.01x
+   peak GPU memory: 3824 MB of 8151 MB
+AACE-TTA fits in GPU memory                     OK      
+==========================================================================================
+ALL END-TO-END CHECKS PASSED

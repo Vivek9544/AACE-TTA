@@ -1,0 +1,15 @@
+﻿================================================================================
+Dataset check
+================================================================================
+CIFAR-10 clean test set                   OK      10000 images
+CIFAR-100 clean test set                  OK      10000 images
+CIFAR-10-C labels.npy                     OK      shape (50000,)
+CIFAR-10-C labels match clean test set    OK      
+CIFAR-10-C 15 corruption files            OK      all (50000, 32, 32, 3) uint8
+CIFAR-100-C labels.npy                    OK      shape (50000,)
+CIFAR-100-C labels match clean test set   OK      
+CIFAR-100-C 15 corruption files           OK      all (50000, 32, 32, 3) uint8
+RobustBench load_cifar10c                 OK      x (1000, 3, 32, 32), values in [0.00, 1.00], y (1000,)
+Sample figure saved to: docs\figures\cifar10c_samples_severity5.png
+================================================================================
+ALL DATASET CHECKS PASSED

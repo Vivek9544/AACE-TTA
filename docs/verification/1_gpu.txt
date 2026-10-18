@@ -1,0 +1,19 @@
+﻿============================================================
+PyTorch / CUDA environment check
+============================================================
+PyTorch version       : 2.14.0+cu130
+torchvision version   : 0.29.0+cu130
+CUDA (PyTorch build)  : 13.0
+cuDNN version         : 92400
+CUDA available        : True
+GPU name              : NVIDIA GeForce RTX 5050 Laptop GPU
+GPU memory (VRAM)     : 7.96 GB
+Compute capability    : 12.0  (sm_120)
+Architectures in build: ['sm_75', 'sm_80', 'sm_86', 'sm_90', 'sm_100', 'sm_120']
+This GPU supported    : True
+Matmul 4096x4096  CPU: 0.279s | GPU: 0.0168s | speed-up: 16.6x
+CPU vs GPU max difference: 1.1902e-03  (small value = results agree)
+Conv+BN forward/backward on GPU: OK (BN weight grad norm = 0.0697)
+Peak GPU memory used  : 328.4 MB
+============================================================
+ALL CHECKS PASSED
