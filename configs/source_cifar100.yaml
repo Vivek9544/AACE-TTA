@@ -1,0 +1,10 @@
+# Source-only (no adaptation), CIFAR-100-C, continual protocol.
+# Acceptance target: mean error ~46.4% (CoTTA, CVPR 2022, Table 4).
+method: source
+dataset: cifar100
+model: Hendrycks2020AugMix_ResNeXt
+severity: 5
+batch_size: 200
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

@@ -1,0 +1,10 @@
+# Source-only (no adaptation), CIFAR-10-C, continual protocol.
+# Acceptance target: mean error ~43.5% (CoTTA, CVPR 2022, Table 2).
+method: source
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

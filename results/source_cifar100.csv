@@ -1,0 +1,17 @@
+corruption,error
+gaussian_noise,72.98
+shot_noise,67.99
+impulse_noise,39.37
+defocus_blur,29.33
+glass_blur,54.12
+motion_blur,30.80
+zoom_blur,28.76
+snow,39.47
+frost,45.80
+fog,50.28
+brightness,29.51
+contrast,55.05
+elastic_transform,37.21
+pixelate,74.69
+jpeg_compression,41.22
+mean,46.44

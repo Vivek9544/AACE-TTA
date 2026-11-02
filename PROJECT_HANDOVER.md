@@ -1,0 +1,765 @@
+# PROJECT_HANDOVER.md — AACE-TTA (BTP)
+
+Companion to `CLAUDE.md`. That file holds the operating instructions and the condensed context;
+**this file holds the history, the reasoning, the experiment records, the debugging log and the
+detailed roadmap.** Read `CLAUDE.md` first.
+
+### Provenance and reliability of this document
+
+| Source of information | Reliability |
+|---|---|
+| Command outputs the user pasted into the conversation | **High** — quoted verbatim |
+| Reference-repo code (AACE, tent, SAR) | **High** — the documenting session cloned all three and read the files directly |
+| Published numbers | **High** — fetched from the CoTTA paper PDF on 2026-11-02 |
+| Script contents | **Medium** — authored in conversation and confirmed to run, but the on-disk files were never inspected by the documenting session |
+| Anything about files not shown in the conversation | **Unverified** — flagged inline |
+
+**The documenting session had no filesystem access to the user's Windows machine.** Nothing below
+was read off the project disk.
+
+---
+
+## 1. Origin and motivation
+
+The student brought a PDF, *BTP Research Problem Identification*, proposing to improve
+Test-Time Adaptation (TTA) using the AACE loss. The original proposal contained:
+
+- **Problem**: TTA methods such as TENT become unstable and suffer catastrophic forgetting; the
+  cause was attributed to the entropy/cross-entropy gradient shrinking towards zero.
+- **Objective**: replace that loss with AACE and test whether adaptation becomes more stable.
+- **Model**: "ResNet-50 or Wide ResNet", backbone frozen, only BN γ/β updated.
+- **Datasets**: CIFAR-10-C, CIFAR-100-C (required); ImageNet-C (optional).
+- **Baselines**: Source-only, TENT, FATA.
+- **Metrics**: per-corruption accuracy + forgetting rate.
+- **Hardware**: a single consumer GPU or Colab.
+- **Reference code**: the FlatFace repository.
+
+### What the review of the source material changed
+
+Before accepting the proposal, the AACE project page, the ICIP paper's code repository
+(`T-Ratchatorn/AACE`), the FlatFace repository and the SAR paper were all read. This produced
+**nine refinements**, recorded as §4 of the Setup Report and as §9 of the original proposal PDF
+(that section was later removed from the PDF at the user's request, but the refinements remain in
+the Setup Report).
+
+| # | Original proposal | Problem found | Refinement |
+|---|---|---|---|
+| 1 | `θ_BN ← θ_BN − η∇L_AACE` | **Critical.** AACE's target gives the label class zero probability; descending it unlearns the model's own predictions | AACE only for SAM's perturbation; entropy for the weight update |
+| 2 | "Prior TTA work has not addressed the foundational optimization flaw by modifying the loss surface itself" | SAR (ICLR 2023) already applies SAM to TTA for stability | Gap restated: replace SAR's **entropy-based** perturbation with an **AACE-based** one |
+| 3 | Baselines: Source-only, TENT, FATA | Omits the closest method (SAR) and the standard continual-setting methods | Add SAR, EATA, CoTTA; FATA optional |
+| 4 | "without requiring additional computational overhead" | Every SAM step needs two forward–backward passes | ≈ 2× TENT, to be measured (later verified: 2.01×) |
+| 5 | Batch-size ablation 1 → 64 on BN models | BN statistics from a single image are meaningless; SAR shows BN is itself an instability source | BN models from batch 4; batch 1 only with GroupNorm/LayerNorm |
+| 6 | Code source: FlatFace | FlatFace is the face-recognition follow-up; the ICIP code is in `T-Ratchatorn/AACE` | Use the AACE repo; FlatFace is MIT, the AACE repo has **no licence** → write our own implementation and cite the paper |
+| 7 | "ResNet-50 or Wide ResNet" | Unspecified; an arbitrary checkpoint makes results incomparable | RobustBench `Standard` (CIFAR-10) and `Hendrycks2020AugMix_ResNeXt` (CIFAR-100) |
+| 8 | "TENT computes standard cross-entropy on the pseudo-labels" | TENT minimizes prediction **entropy**; no pseudo-label cross-entropy is involved | Terminology corrected; pseudo-labels are needed only to build the AACE target |
+| 9 | AACE will "mathematically force the gradients to remain stable" and "mathematically mitigate catastrophic forgetting" | Stated as established results before any evidence | Reframed as RQ1–RQ3, tested empirically |
+
+The supervisor reviewed the refined proposal and Setup Report and approved them
+("my prof told everything is fine"). He did not separately comment on the baseline question, so
+the report's own proposal stands: **TENT and SAR required; EATA, CoTTA, ImageNet-C optional.**
+
+---
+
+## 2. What the reference code actually contains
+
+All three repositories were cloned and read by the documenting session. This is primary evidence,
+not inference.
+
+### 2.1 `third_party/AACE/` — 18 files, **no LICENSE file**
+
+```
+README.md  adversarial_cross_entropy.py  sam.py  train.py  test.py
+data_cifar10/  data_cifar100/  data_fashionmnist/  data_food101/
+model/{wide_res_net.py, PyramidNet.py, smooth_cross_entropy.py}
+utility/{bypass_bn.py, cutout.py, initialize.py, loading_bar.py, log.py, step_lr.py}
+```
+
+`adversarial_cross_entropy.py` in full (the authoritative definition):
+
+```python
+def cross_entropy(pred, target_prob):
+    log_prob = F.log_softmax(pred, dim=1)
+    return F.kl_div(input=log_prob, target=target_prob, reduction='none').sum(-1)
+
+class AdaptiveAdversrialCrossEntropy(nn.Module):          # note: author's spelling
+    def __init__(self, th=0, mode='ada'):                 # modes: 'ada', 'rand', 'const'
+        ...
+    def forward(self, pred, target):
+        with torch.no_grad():
+            onehot = F.one_hot(target, num_classes=pred.shape[1])
+            pred_prob = self.softmax(pred.detach())
+            pp = (pred_prob * onehot).sum(dim=1, keepdim=True)   # prob of label class
+            np = pred_prob * (1 - onehot)                        # probs of the others
+            dp = F.relu(pp - self.th)
+            pp_adv = pp - dp                                     # with th=0 -> 0
+            if self.mode == 'ada':   ad = np
+            elif self.mode == 'rand':ad = (1 - torch.rand(...)) * (1 - onehot)
+            elif self.mode == 'const':ad = (1 - onehot)
+            np_adv = ad / ad.sum(dim=1, keepdim=True)
+            target_prob = pp_adv * onehot + np_adv
+        return cross_entropy(pred, target_prob)
+```
+
+Key facts extracted:
+- With the default `th=0`, `pp_adv = 0`: **the label class gets exactly zero target probability**.
+- `mode='ada'` (default) spreads the remaining mass over the non-label classes **in proportion to
+  the model's own predictions**; `rand` uses random weights; `const` uses uniform.
+- The target is built inside `torch.no_grad()` and from `pred.detach()` → it is a **constant**.
+- The loss is `KL(target ‖ p)` summed over classes, returned **per sample** (`reduction='none'`).
+
+`train.py` shows how it is used — this is the evidence for refinement #1:
+
+```python
+ce_loss = smooth_crossentropy(predictions, targets)   # "not used, just calculate it for observation"
+loss_function = AdaptiveAdversrialCrossEntropy()
+perturb_loss = loss_function(predictions, targets)
+perturb_loss.mean().backward()
+grad_norm, ew_norm = optimizer.first_step(use_grad_norm=use_grad_norm, zero_grad=True)
+disable_running_stats(model)
+loss = smooth_crossentropy(model(inputs), targets)    # <-- the ACTUAL update objective
+loss.mean().backward()
+optimizer.second_step(zero_grad=True)
+```
+
+`sam.py` (their variant) — note `use_grad_norm` is a **flag**, default `False`, i.e. by default
+the perturbation is **unnormalized** (`scale = rho`), not divided by ‖g‖:
+
+```python
+def first_step(self, use_grad_norm, zero_grad=False):
+    grad_norm = self._grad_norm()
+    scale = group["rho"] / (grad_norm + 1e-12) if use_grad_norm else torch.tensor(group["rho"])
+    ...
+    e_w = (torch.pow(p,2) if group["adaptive"] else 1.0) * p.grad * scale.to(p)
+    p.sub_(e_w)    # descend to "w - e(w)"   <-- SUBTRACT
+```
+
+Defaults from `train.py`'s argparse: `--rho 0.2`, `--use_grad_norm False`, SGD lr 0.1,
+momentum 0.9, weight decay 5e-4, WideResNet-28-10, batch 256, 200 epochs, seed 42.
+
+`utility/bypass_bn.py` sets BN momentum to 0 during the second pass so running statistics are not
+updated twice. **Not needed for TTA**, where running statistics are disabled entirely.
+
+### 2.2 `third_party/tent/` — 11 files, **MIT licence**
+
+```
+tent.py  norm.py  cifar10c.py  conf.py  cfgs/{source,norm,tent}.yaml  requirements.txt
+```
+
+`tent.py` contains the whole method in a few lines:
+
+```python
+@torch.jit.script
+def softmax_entropy(x):  return -(x.softmax(1) * x.log_softmax(1)).sum(1)
+
+@torch.enable_grad()
+def forward_and_adapt(x, model, optimizer):
+    outputs = model(x)
+    loss = softmax_entropy(outputs).mean(0)
+    loss.backward()
+    optimizer.step()
+    optimizer.zero_grad()
+    return outputs            # predictions from BEFORE the update
+```
+
+`configure_model()` is the BN-only recipe that `check_end_to_end.py` reproduces:
+`model.train()` → `model.requires_grad_(False)` → for each `nn.BatchNorm2d`:
+`requires_grad_(True)`, `track_running_stats = False`, `running_mean = running_var = None`.
+`collect_params()` gathers `weight` and `bias` from every `BatchNorm2d`.
+
+`cfgs/tent.yaml` gives the official hyperparameters: **batch 200, Adam, lr 1e-3, β₁ 0.9, wd 0,
+1 step**, and the canonical 15-corruption order.
+
+⚠️ **`cifar10c.py` calls `model.reset()` before every (corruption, severity) pair.** TENT's own
+published numbers are therefore **episodic**, not continual. This is why the acceptance target for
+WP3 must be the **CoTTA paper's** TENT-continual figure (20.7% / 60.9%), not TENT's own paper.
+Mixing protocols is a common and serious error in this literature.
+
+`norm.py` implements "BN-Stats Adapt": recompute BN statistics from the test batch, **no gradient
+step at all**. It is nearly free and recovers most of the gain (20.4% vs Source 43.5%), so it is
+worth including as an extra baseline — it shows how much of any method's benefit is really coming
+from the optimizer rather than from BN statistics.
+
+### 2.3 `third_party/SAR/` — 40 files, **BSD-3-Clause**
+
+```
+sar.py  sam.py  tent.py  eata.py  main.py
+models/Res.py  utils/{cli_utils,utils,third_party}.py
+dataset/selectedRotateImageFolder.py  dataset/*.npy (25 index files, ImageNet label-shift exps)
+figures/wild_settings.png
+```
+
+`sar.py`'s `forward_and_adapt_sar` — the structure AACE-TTA mirrors:
+
+```python
+optimizer.zero_grad()
+outputs = model(x)
+entropys = softmax_entropy(outputs)
+filter_ids_1 = torch.where(entropys < margin)       # (1) drop unreliable samples
+entropys = entropys[filter_ids_1]
+loss = entropys.mean(0)
+loss.backward()
+optimizer.first_step(zero_grad=True)                # (2) SAM perturbation from ENTROPY grad
+entropys2 = softmax_entropy(model(x))[filter_ids_1] # (3) forward at theta+eps
+filter_ids_2 = torch.where(entropys2 < margin)      #     filter again
+loss_second = entropys2[filter_ids_2].mean(0)
+if not np.isnan(loss_second.item()):
+    ema = update_ema(ema, loss_second.item())       # (4) EMA of the loss
+loss_second.backward()
+optimizer.second_step(zero_grad=True)
+reset_flag = ema is not None and ema < 0.2          # (5) model recovery on collapse
+```
+
+`sam.py` is the standard `davda54/sam` implementation; `first_step` uses **`p.add_(e_w)`** with
+`scale = rho / (grad_norm + 1e-12)` — i.e. **ascend entropy, always normalized**, default
+`rho=0.05`.
+
+Hyperparameters in `sar.py` / `main.py`: `margin_e0 = 0.4 * math.log(1000)`,
+`reset_constant_em = 0.2`, EMA factor 0.9, test batch 64, SGD momentum 0.9.
+
+⚠️ **Two traps when porting SAR to CIFAR:**
+1. `margin_e0 = 0.4·ln(1000)` is tied to ImageNet's 1000 classes. For CIFAR-10 it must be
+   `0.4·ln(10) ≈ 0.921`; for CIFAR-100, `0.4·ln(100) ≈ 1.842`. Copying the ImageNet value would
+   make the filter accept essentially every sample, silently disabling a core SAR component.
+2. `collect_params()` **skips** `layer4` (ResNets) and `blocks.9/10/11` (ViT) — it deliberately
+   does not adapt the top of the network. For a WideResNet-28-10 these names do not exist, so a
+   literal port would adapt all BN layers. **Decide and document explicitly** whether AACE-TTA
+   and the SAR baseline adapt all BN layers or exclude the last block; whichever is chosen, both
+   methods must use the same rule or the comparison is unfair. **This is an open question (§13).**
+
+`eata.py` is a complete EATA implementation (`e_margin`, `d_margin=0.05`, Fisher regularizer with
+`fisher_alpha=2000`) — EATA needs no separate clone.
+
+---
+
+## 3. Technical architecture
+
+### 3.1 The AACE-TTA pipeline
+
+```mermaid
+flowchart LR
+  A["Corrupted test stream<br/>15 corruptions, severity 5<br/>no labels used to adapt"] --> B
+  B["1 · Forward pass with θ<br/>predictions → online error<br/>pseudo-labels ŷ = argmax"] --> C
+  C["2 · AACE perturbation<br/>ε = −ρ·∇L_AACE(f_θ(x), ŷ)<br/>weights moved to θ+ε"] --> D
+  D["3 · Entropy update<br/>entropy gradient at θ+ε<br/>restore θ, update BN γ,β"] --> E
+  E["Adapted model<br/>only BN γ,β change<br/>conv / FC weights frozen"] --> F
+  E -- "next batch, no reset" --> B
+  F["Forgetting check<br/>after each corruption:<br/>clean test-set accuracy<br/>(on a COPY of the model)"]
+```
+
+Step 2 is the only part that differs from SAR. Labels are used in exactly two places, both purely
+for measurement: computing the online error after the prediction is made, and the clean-set
+forgetting check (performed on a copy so it never perturbs the stream).
+
+### 3.2 Target module layout (WP2 onward — none of this exists yet)
+
+```mermaid
+flowchart TD
+  CFG["configs/*.yaml"] --> RUN["scripts/run_tta.py<br/>(entry point)"]
+  RUN --> DS["src/datasets/cifar_c.py<br/>continual corruption stream"]
+  RUN --> M["src/methods/{source,tent,sar,aace_tta}.py<br/>shared interface"]
+  RUN --> U["src/utils/{metrics,logging,seed}.py"]
+  M --> L["src/losses/{entropy,aace}.py"]
+  M --> SAM["src/methods/sam.py<br/>perturb / restore"]
+  RUN --> OUT1["logs/*.csv  (per batch)"]
+  RUN --> OUT2["results/*.csv + figures"]
+  CKPT["checkpoints/*.pt<br/>RobustBench weights"] --> RUN
+  DATA["data/CIFAR-10-C, CIFAR-100-C"] --> DS
+```
+
+**Design requirement:** every method must expose the same interface (something like
+`adapt(model, x) -> logits`) so `run_tta.py` is identical across methods. This is what makes the
+comparison fair, and it is the reason for re-implementing rather than importing (decision 9).
+
+### 3.3 Data layout that the loader must handle
+
+Each `<corruption>.npy` in `data/CIFAR-10-C/` holds **50,000** images of shape (32, 32, 3),
+`uint8` — the same 10,000 test images at five severities, concatenated in order:
+
+| Index range | Severity |
+|---|---|
+| 0 – 9,999 | 1 (mildest) |
+| 10,000 – 19,999 | 2 |
+| 20,000 – 29,999 | 3 |
+| 30,000 – 39,999 | 4 |
+| **40,000 – 49,999** | **5 ← the one this project uses** |
+
+`labels.npy` holds 50,000 labels; the first 10,000 equal the clean test labels (verified ✓).
+RobustBench's `load_cifar10c` already performs the severity slicing and returns float tensors in
+[0, 1] with shape (N, 3, 32, 32).
+
+**The 19 corruption files = 15 standard + 4 held-out.** The held-out four
+(`speckle_noise`, `gaussian_blur`, `spatter`, `saturate`) exist precisely so hyperparameters can
+be tuned without touching the reported benchmark — avoiding test-set leakage. Use them for any
+tuning (§7.5 of the Setup Report).
+
+Canonical order of the 15 (must be preserved exactly — the continual result depends on it):
+`gaussian_noise, shot_noise, impulse_noise, defocus_blur, glass_blur, motion_blur, zoom_blur,
+snow, frost, fog, brightness, contrast, elastic_transform, pixelate, jpeg_compression`.
+
+---
+
+## 4. Implementation history, chronologically
+
+### Phase A — analysis and documents
+Read the problem PDF, the AACE project page, both AACE repos, FlatFace, and SAR. Produced the
+nine refinements (§1). Wrote the **Setup Report** as a live document (16 sections) and the
+**6-page proposal PDF**. On request, the PDF was trimmed: the abstract and sections 7, 8, 9 were
+removed, then sub-sections 6.2–6.4 (Baselines, Evaluation metrics, Ablations), leaving
+Introduction → Background → Problem/Gap → Objective/RQs → Methodology → Experimental Design
+(6.1 Datasets, 6.2 Statistical protocol) → References. The Setup Report was rewritten into the
+**first person** so it reads as the student's own work.
+
+### Phase B — environment, Stages 1–6
+1. **System inspection** — hardware recorded (`CLAUDE.md` §6).
+2. **Base tools** — Python 3.11.9 and Git 2.55.0 already present; VS Code *not* installed, but the
+   user already had **Google Antigravity 2.5.5** (a VS Code OSS 1.107.0 fork), so VS Code was
+   skipped. Extensions installed from Open VSX: `ms-python.python`, `ms-toolsai.jupyter`.
+   Pylance is Microsoft-only and unavailable on Open VSX — not required.
+3. **Virtual environment** — `python -m venv .venv`; `Set-ExecutionPolicy RemoteSigned -Scope
+   CurrentUser`; pip/setuptools/wheel upgraded (pip 24.0 → 26.2.1).
+4. **PyTorch** — `torch==2.14.0 torchvision==0.29.0` from `--index-url .../whl/cu130`. The 2 GB
+   wheel downloaded at 21.8 MB/s in 1 min 21 s.
+5. **Libraries** — matplotlib, pandas, scipy, tqdm, pyyaml, ipykernel, then RobustBench from
+   GitHub (which pulled autoattack, timm, gdown, geotorch, torchdiffeq, huggingface_hub…).
+6. **Repository** — 13 folders created, `__init__.py`/`.gitkeep` placeholders, `.gitignore`,
+   `requirements.txt` (via `pip freeze`, ASCII-encoded so Git sees text not UTF-16),
+   `constraints.txt`, `README.md`, then `git init -b main` and the first commit.
+
+### Phase C — the project move
+The user moved the project from `C:\Users\Vivek\btp\aace-tta` to
+`C:\E drive\Anti Gravity\BTP\aace-tta` (note: "E drive" is a **folder on C:**, not a real E:
+drive — confirmed with the user; there is no E: partition). The user was warned that spaces in
+the path can break tools and **chose to keep them**; all commands quote the path.
+
+A venv stores absolute paths internally, so `.venv` was deleted and rebuilt at the new location
+from `requirements.txt`. This doubled as a **reproducibility test of the recorded versions, which
+passed.** Then the interpreter was re-selected in the IDE and all checks re-run.
+
+### Phase D — data, models, reference code (Stages 7–8)
+- Clean CIFAR-10/100 via `scripts/download_clean_cifar.py` (torchvision verifies MD5 itself).
+  CIFAR-100's 169 MB took **53 minutes at ~53 kB/s**, which is why the big archives went through
+  the browser instead.
+- CIFAR-10-C.tar and CIFAR-100-C.tar downloaded in Chrome from Zenodo, moved into `data\`,
+  MD5-verified, extracted with Windows' built-in `tar`.
+- `scripts/download_corruptions.py` was written as a resumable Python alternative (HTTP `Range`
+  header + MD5 check) but **was never used** — it is committed, untested.
+- RobustBench checkpoints fetched automatically on first `load_model` call (292 MB from Google
+  Drive at ~679 kB/s, 7 min 10 s; 27.7 MB at ~708 kB/s).
+- Three reference repos cloned with `--depth 1` into `third_party/`.
+
+### Phase E — end-to-end test (Stage 9)
+`scripts/check_end_to_end.py` written and run; all six sections passed. Outputs of all five
+checks were then archived with
+`python scripts\check_X.py 2>$null | Out-File -Encoding utf8 docs\verification\N_x.txt`
+(`2>$null` drops the harmless `pkg_resources` deprecation warning so the files hold only results).
+
+### Git history (hashes the user pasted)
+
+| Commit | Message | Contents |
+|---|---|---|
+| `bd1675e` | Initial project structure and verified environment setup | 16 files: `.gitignore`, `.vscode/settings.json`, `README.md`, `constraints.txt`, `requirements.txt`, 4 × `.gitkeep`, `check_libraries.py`, `check_torch_gpu.py`, 5 × `__init__.py` |
+| `3e69d43` | Add dataset verification script and sample figure | 4 files, 170 insertions: the figure, `check_datasets.py`, `download_clean_cifar.py`, `download_corruptions.py` |
+| `091c41a` | Add pre-trained model check (mini-batched, weights in checkpoints/) | 1 file: `check_models.py` (committed **before** the end-to-end test) |
+| `baee2a9` | Add end-to-end AACE-TTA smoke test | 1 file, 152 insertions |
+| `232cfb1` | Update README rebuild steps; save verification outputs | `README.md` + 5 files in `docs/verification/` |
+| *(user)* | Add continual CIFAR-C corruption stream (WP2 step 1) | `src/datasets/cifar_c.py`, `scripts/check_stream.py`, `docs/verification/6_stream.txt` |
+
+Hashes up to `232cfb1` verified with `git log` in the WP2 session.
+
+### Phase F — WP2: evaluation framework and Source-only (WP2 session)
+The handover documents were checked against the disk first; they were accurate apart from
+small items (git order above, the archived matmul numbers, the `check()` convention being used by
+only some scripts, `docs/.gitkeep` not listed) — all corrected in `CLAUDE.md`.
+
+1. **Continual stream** (`src/datasets/cifar_c.py`). Own loader instead of calling RobustBench's
+   directly, because RobustBench reads all 50,000 images of a file to keep 10,000; ours
+   memory-maps and slices `[40000:50000]`, and loads one corruption at a time (~123 MB instead of
+   ~1.8 GB). `TensorDataset` + `DataLoader(shuffle=False)`; generator yields
+   `(corruption, x, y)`. `scripts/check_stream.py` proved it **bit-identical** to
+   `load_cifar10c` / `load_cifar100c` for all 15 corruptions on both datasets.
+   Pitfalls found: RobustBench's default `CORRUPTIONS` tuple is in a **different order**
+   (starts with `shot_noise`) — always pass our `CORRUPTIONS`; RobustBench takes labels `[:10000]`
+   while we take `[40000:50000]` — identical only because labels repeat per severity.
+2. **Source-only** (`src/methods/source.py`, `src/utils/{metrics,seed}.py`, `scripts/run_tta.py`,
+   `configs/source_cifar{10,100}.yaml`). Methods are `nn.Module` wrappers called once per batch
+   that return the logits used for that batch's prediction (online error, scored before any
+   update). Result: **43.52% / 46.44%** vs published 43.5% / 46.4%, every corruption matching
+   after rounding — the framework is confirmed (experiment E6, §6).
+
+---
+
+## 5. Script-by-script reference
+
+> All five check scripts have been **run successfully by the user**. The code below is as
+> authored; the on-disk versions were never inspected and may differ.
+
+### `scripts/check_torch_gpu.py`
+Prints PyTorch/torchvision/CUDA/cuDNN versions; asserts `torch.cuda.is_available()`; prints GPU
+name, VRAM, compute capability and `torch.cuda.get_arch_list()`, and checks `sm_120` is in it
+(**the decisive Blackwell test**); times a 4096² matmul on CPU vs GPU and compares results; runs a
+small `Conv2d → BatchNorm2d → ReLU → pool → Linear` stack forward and backward on the GPU and
+reports the BN weight-gradient norm; prints peak memory. Exits non-zero if CUDA is unavailable.
+
+*Why the Conv+BN+backward part:* those are precisely the operations TTA performs, so it is a
+miniature of the real workload rather than a generic smoke test.
+
+### `scripts/check_libraries.py`
+Imports `torch, torchvision, numpy, scipy, pandas, matplotlib, tqdm, yaml, timm, robustbench` in a
+loop (note: the package `pyyaml` imports as `yaml`), prints each version, then **re-confirms
+`'+cu130' in torch.__version__` and `torch.cuda.is_available()`** — i.e. it checks that none of
+the later installs silently replaced the GPU build. `robustbench` has no `__version__`, so it
+prints `(no version attr)`, which is expected.
+
+### `scripts/check_datasets.py`
+Four blocks: (1) loads both clean test sets with `download=False` and checks 10,000 images each;
+(2) for each of CIFAR-10-C/100-C, loads `labels.npy`, checks shape (50000,), checks the first
+10,000 match the clean labels, and memory-maps (`mmap_mode="r"`) all 15 corruption files to check
+shape and dtype **without reading 2.9 GB into RAM**; (3) calls `load_cifar10c(n_examples=1000,
+severity=5, ...)` and checks the output shape and [0,1] range; (4) writes the 4×4 figure
+`docs/figures/cifar10c_samples_severity5.png` showing test image index 7 clean plus all 15
+corruptions at severity 5 (index `4*10000 + 7`). Uses the `Agg` matplotlib backend so it works
+headless.
+
+### `scripts/check_models.py`
+Loads both RobustBench models with **named** arguments and `model_dir="checkpoints"`, evaluates
+2,000 clean test images in **mini-batches of 200**, prints accuracy and peak GPU memory.
+
+### `scripts/check_end_to_end.py` — the most important script
+Six sections. It contains working reference implementations to copy for WP4/WP5:
+
+```python
+def entropy(logits):                      # TENT's exact formula
+    return -(logits.softmax(1) * logits.log_softmax(1)).sum(1)
+
+def aace(logits, target):                 # AACE, adaptive mode, th=0
+    with torch.no_grad():
+        p = logits.softmax(1)
+        onehot = F.one_hot(target, logits.shape[1]).float()
+        rest = p * (1 - onehot)                                # delete label class
+        t = rest / rest.sum(1, keepdim=True).clamp_min(1e-12)  # renormalise
+    return F.kl_div(logits.log_softmax(1), t, reduction="none").sum(1)
+
+def aace_tta_step(xb):
+    logits = model(xb)
+    yhat = logits.argmax(1).detach()
+    opt.zero_grad()
+    aace(logits, yhat).mean().backward()
+    g = torch.norm(torch.stack([p.grad.norm() for p in params]))
+    saved = [p.detach().clone() for p in params]
+    with torch.no_grad():
+        for p in params:
+            p.sub_(RHO * p.grad / (g + 1e-12))     # theta + eps  (descend AACE)
+    opt.zero_grad()
+    ent = entropy(model(xb)).mean()
+    ent.backward()
+    with torch.no_grad():
+        for p, s in zip(params, saved):
+            p.copy_(s)                             # restore theta
+    opt.step()                                     # update with the perturbed-point gradient
+    return g.item(), ent.item()
+```
+
+Notes carried forward to WP5:
+- The perturbation here is **normalized** (`/ (g + 1e-12)`), matching SAR; the AACE authors'
+  default is unnormalized. Both are planned ablations.
+- ρ = 0.05 here (SAR's default), not the AACE paper's 0.2.
+- Save/restore is done longhand rather than through a `SAM` optimizer class, deliberately, so
+  every step is visible. WP5 should wrap it properly.
+- `yhat` is `.detach()`-ed, and the AACE target is built under `no_grad` — both essential.
+
+### `scripts/download_clean_cifar.py`
+Two-line loop over `torchvision.datasets.CIFAR10/CIFAR100` with `train=False, download=True`
+into `data/`. torchvision verifies the archive MD5 automatically.
+
+### `scripts/download_corruptions.py` — ⚠️ untested
+Resumable downloader: sends an HTTP `Range: bytes=N-` header based on the existing file size,
+appends on HTTP 206, verifies MD5 afterwards, exits 1 on mismatch with the delete-and-retry
+command printed. Written when the user asked for a script alternative to the browser, then
+superseded. **Never executed. Do not claim it works.**
+
+---
+
+## 6. Experiments conducted
+
+Only **environment-verification experiments** have been run. **No TTA experiment, no baseline
+reproduction, no comparison, and no thesis result exists.** All numbers are in `CLAUDE.md` §6;
+the scientific interpretation follows.
+
+### Experiment E1 — gradient behaviour near convergence
+*Objective:* test the project's central premise directly.
+*Setup:* synthetic logits `[top, 0,…,0]` over 10 classes, `top ∈ {1.0, 8.0}` → p_ŷ ∈ {0.23, 0.997};
+gradient norm w.r.t. the logits.
+
+| Loss | p_ŷ = 0.23 | p_ŷ = 0.997 | Behaviour |
+|---|---|---|---|
+| Cross-entropy | 0.8096 | **0.0032** | vanishes |
+| Entropy | 0.1878 | **0.0253** | vanishes |
+| **AACE** | 0.2445 | **1.0509** | **grows** |
+
+*Conclusion:* **premise confirmed.** At high confidence AACE's gradient is ~330× cross-entropy's
+and ~42× entropy's. This is the mechanism by which AACE-TTA is expected to keep a meaningful SAM
+perturbation where SAR's becomes noise. *Caveat:* this is the gradient w.r.t. **logits** on
+synthetic inputs, not w.r.t. BN parameters on real data. RQ3's stability metrics on the real
+stream are what will actually test the claim.
+
+### Experiment E2 — magnitude of the distribution shift
+`Standard` model, `gaussian_noise` severity 5, 200 images, `model.eval()` (no adaptation):
+**24.5%** accuracy vs **94.25%** clean. Confirms a severe shift and gives Source-only a sanity
+anchor consistent with the published 43.5% mean over all 15 corruptions.
+
+### Experiment E3 — BN-only configuration
+After TENT's `configure_model` recipe: **17,952 of 36,479,194** parameters trainable (0.05%), all
+BN `weight`/`bias`. A sampled `Conv2d` weight tensor was byte-identical before and after an
+update ✓ — the freeze really holds.
+
+### Experiment E4 — one AACE-TTA update and a 5-batch stream
+‖g‖ = 5.2112 (finite, non-zero ✓); BN parameters moved 8.66e-04 in total; conv weights unchanged;
+batch entropy 0.2201 → 0.2194. Five consecutive updates with no reset: all values finite.
+*Observation:* the entropy drop per step is tiny (−0.0007). Expected at lr 1e-3 with 0.05% of
+parameters, and it says nothing about accuracy — **do not read anything into it.**
+
+### Experiment E5 — computational cost
+Batch of 200, 5 timed repetitions after warm-up, with `torch.cuda.synchronize()` around the
+timing (GPU calls are asynchronous; without this the measurement is meaningless):
+TENT **1215 ms**, AACE-TTA **2442 ms** → **2.01×**. Peak memory 3,824 MB of 8,151 MB.
+*Conclusion:* matches the theoretical 2× from two forward–backward passes; refinement #4 is
+empirically confirmed; 8 GB is sufficient with room to spare.
+
+### Experiment E6 — Source-only reproduction (WP2 acceptance test) ✅
+*Objective:* prove the evaluation framework reproduces a published number before any method is
+built on it. *Setup:* `run_tta.py` with `configs/source_cifar{10,100}.yaml` — batch 200,
+severity 5, canonical order, `eval()` + `no_grad()`.
+
+| Corruption | C10 ours | C10 CoTTA | C100 ours | C100 CoTTA |
+|---|---|---|---|---|
+| gaussian_noise | 72.32 | 72.3 | 72.98 | 73.0 |
+| shot_noise | 65.72 | 65.7 | 67.99 | 68.0 |
+| impulse_noise | 72.92 | 72.9 | 39.37 | 39.4 |
+| defocus_blur | 46.95 | 46.9 | 29.33 | 29.3 |
+| glass_blur | 54.32 | 54.3 | 54.12 | 54.1 |
+| motion_blur | 34.75 | 34.8 | 30.80 | 30.8 |
+| zoom_blur | 42.02 | 42.0 | 28.76 | 28.8 |
+| snow | 25.09 | 25.1 | 39.47 | 39.5 |
+| frost | 41.32 | 41.3 | 45.80 | 45.8 |
+| fog | 26.00 | 26.0 | 50.28 | 50.3 |
+| brightness | 9.31 | 9.3 | 29.51 | 29.5 |
+| contrast | 46.72 | 46.7 | 55.05 | 55.1 |
+| elastic_transform | 26.58 | 26.6 | 37.21 | 37.2 |
+| pixelate | 58.45 | 58.5 | 74.69 | 74.7 |
+| jpeg_compression | 30.30 | 30.3 | 41.22 | 41.2 |
+| **Mean** | **43.52** | **43.5** | **46.44** | **46.4** |
+
+Published rows: CoTTA Tables 2 and 4, checked 2026-11-02. Wall time 3.0 / 2.0 min; peak GPU
+memory 691 / 1,155 MB. Borderline roundings (46.95→46.9, 34.75→34.8) are consistent with
+unrounded values a hair either side of .x5. *Conclusion:* data, model loading and metric match
+the published setup; differences between methods from here on can only come from the
+adaptation rule.
+
+### Proposed, NOT executed
+Everything in WP3–WP8: TENT/SAR reproduction, AACE-TTA runs, the forgetting measurements,
+the stability analysis, all ablations (batch size, ρ, η, normalized vs unnormalized, with/without
+SAR's filter, AACE target mode), EATA/CoTTA, ImageNet-C.
+
+---
+
+## 7. Debugging history
+
+Keep this; several of these will recur.
+
+| # | Problem | Root cause | Fix | Status |
+|---|---|---|---|---|
+| 1 | `code --version` not recognised | VS Code never installed; user had Antigravity instead | Skipped VS Code; used Antigravity's GUI extension panel (Open VSX) | ✅ |
+| 2 | New IDE terminals showed `PS`, not `(.venv)`; `sys.executable` pointed at system Python | Antigravity's Open VSX Python extension did not auto-activate | `.vscode/settings.json` defines a **terminal profile** `"PowerShell (venv)"` with `args: ["-NoExit","-Command","& .\\.venv\\Scripts\\Activate.ps1"]` and makes it the default, with `python.terminal.activateEnvironment: false` | ✅ |
+| 3 | Edits appeared to have no effect | `settings.json` was **unsaved** (tab showed ●) | Save with `Ctrl+S`, then `Developer: Reload Window`, then open a **new** terminal | ✅ |
+| 4 | `import pandas` → "DLL load failed … **An Application Control policy has blocked this file**" | **Windows Smart App Control** (confirmed On: `VerifiedAndReputablePolicyState = 1`) blocked pandas 3.0.6's unsigned `groupby` `.pyd` | Installed **pandas 2.3.3** (more download reputation). Smart App Control left **enabled** — turning it off is often irreversible without reinstalling Windows | ✅ |
+| 5 | `import robustbench` → `No module named 'pkg_resources'` | setuptools 84 **removed** `pkg_resources`; `robustbench/loaders.py` still imports it | Pinned `setuptools<81` (80.10.2) in `constraints.txt`. A `UserWarning` about `pkg_resources` still prints and is harmless | ✅ |
+| 6 | After the move: `pip install -r requirements.txt -c constraints.txt` → `ResolutionImpossible` | `requirements.txt` pins `torch==2.14.0+cu130`; `constraints.txt` pins `torch==2.14.0`; pip treats the local version tag as a conflict | **Install PyTorch first** from the cu130 index, then `pip install -r requirements.txt` with **no** `-c`. README updated | ✅ |
+| 7 | Model weights saved to an untracked `models/` folder (292 MB), nearly committed | RobustBench's default `model_dir` is `./models`, which `.gitignore` does not cover | Moved to `checkpoints/`; **always pass `model_dir="checkpoints"`** | ✅ |
+| 8 | `CUDACachingAllocator … OOM … 6572474368 bytes` while evaluating 2,000 images at once | cuDNN chose a convolution algorithm needing ~6.6 GB of workspace | Evaluate in **mini-batches of 200**. Peak fell to 1,155 MB; accuracy unchanged. *(Note: the result was still correct — cuDNN fell back automatically — but do not rely on that)* | ✅ |
+| 9 | `check_end_to_end.py` → `load_model() got multiple values for argument 'model_dir'` | `load_model("Standard", "cifar10", model_dir="checkpoints", ...)` — RobustBench's second **positional** parameter *is* `model_dir`, so `"cifar10"` filled it and the keyword collided | Name every argument: `load_model(model_name=..., dataset=..., model_dir=..., threat_model=...)` | ✅ |
+| 10 | Very slow downloads (clean CIFAR-100 at ~53 kB/s, 53 min for 169 MB) | Network throughput from Python on this connection | Downloaded the two 2.9 GB archives in **Chrome** instead (much faster), then MD5-verified | ✅ |
+| 11 | Zenodo links "not working" | Ambiguous; likely clicking a chat link rather than pasting into a browser. Zenodo itself was verified reachable, with only a short scheduled maintenance notice | Supplied record pages, DOI fallbacks and direct `?download=1` URLs; the browser download then succeeded | ✅ |
+| 12 | `CIFAR-100-C` had **21** files, not 20 | That mirror includes a `README.txt` | Nothing to fix — all 15 standard corruptions, the 4 held-out ones and `labels.npy` verified present | ✅ |
+
+**Unsuccessful/abandoned approaches worth not repeating:** relying on the Python extension's own
+`python.terminal.activateEnvironment` in Antigravity (problem 2); `python -m pip install` for
+multi-GB dataset archives on this connection (problem 10); passing `-c constraints.txt` to the
+requirements install (problem 6).
+
+---
+
+## 8. Environment reference
+
+Versions as installed (from `pip freeze` / check output). Core:
+
+| Package | Version |
+|---|---|
+| torch / torchvision | 2.14.0+cu130 / 0.29.0+cu130 |
+| numpy / scipy / pandas | 2.4.6 / 1.17.1 / **2.3.3** |
+| matplotlib / tqdm / PyYAML | 3.11.2 / 4.70.1 / 6.0.3 |
+| robustbench | 1.1 (git `78fcc9e48a07a861268f295a777b975f25155964`) |
+| autoattack | 0.1 (git `a39220048b3c9f2cca9a4d3a54604793c68eca7e`) |
+| timm / gdown / huggingface_hub | 1.0.30 / 5.1.0 / 2.1.1 |
+| geotorch / torchdiffeq / safetensors | 0.4.0 / 0.2.5 / 0.8.0 |
+| ipykernel / ipython | 7.4.0 / 9.17.1 |
+| pip / **setuptools** / wheel | 26.2.1 / **80.10.2** / 0.48.0 |
+
+Also present: filelock 3.32.3, fsspec 2026.7.0, jinja2 3.1.6, MarkupSafe 3.0.3, mpmath 1.3.0,
+networkx 3.6.1, sympy 1.14.0, pillow 12.3.0, typing-extensions 4.16.0, requests 2.34.2,
+urllib3 2.8.0, certifi 2026.7.22, charset-normalizer 3.5.2, idna 3.20, PySocks 1.7.1,
+beautifulsoup4 4.15.0, soupsieve 2.10, truststore 0.10.4, h11 0.16.0, httpcore2 2.13.1,
+httpx2 2.13.1, hf-xet 1.7.0, click 8.5.0, anyio 4.15.1, tzdata 2026.5, pytz 2026.5,
+colorama 0.4.6, comm 0.2.3, debugpy 1.8.22, nest-asyncio2 1.7.3, traitlets 5.16.1,
+tornado 6.5.10, pyzmq 27.2.0, jupyter_client 8.10.0, jupyter_core 5.9.1, platformdirs 4.12.3,
+psutil 7.2.2, prompt_toolkit 3.0.53, wcwidth 0.9.2, jedi 0.20.0, parso 0.8.7, pure_eval 0.2.4,
+stack-data 0.6.3, asttokens 3.0.2, executing 2.2.1, matplotlib-inline 0.2.2,
+ipython_pygments_lexers 1.1.1, Pygments 2.21.0, contourpy 1.3.3, cycler 0.12.1,
+fonttools 4.66.1, kiwisolver 1.5.1, pyparsing 3.3.3, python-dateutil 2.9.0.post0, six 1.17.0.
+
+`constraints.txt`:
+```
+torch==2.14.0
+torchvision==0.29.0
+setuptools<81
+```
+
+Dataset sources (CC BY 4.0, Hendrycks & Dietterich):
+CIFAR-10-C <https://zenodo.org/records/2535967> (MD5 `56bf5dcef84df0e2308c6dcbcbbd8499`) —
+**do not download the 18.3 GB `CIFAR-10-P.tar` on that page**; it is a different benchmark.
+CIFAR-100-C <https://zenodo.org/records/3555552> (MD5 `11f0ed0f1191edbf9fa23466ae6021d3`).
+
+---
+
+## 9. Current status
+
+**Completed (verified by execution):** environment, GPU stack, libraries, repository and Git;
+all four datasets downloaded, checksum-verified and structurally validated; both source models
+downloaded with clean accuracy confirmed; three reference repos cloned; five check scripts
+passing with outputs archived; proposal PDF and Setup Report written and supervisor-approved.
+
+**Also completed (WP2 core):** continual stream (bit-identical to RobustBench), online error
+metric, seeding, Source-only method, `run_tta.py` + configs; Source-only reproduces CoTTA's
+43.5% / 46.4% (E6).
+
+**In progress:** nothing. Next is WP3 step 1, TENT (see `CLAUDE.md` §9).
+
+**Pending:** forgetting hook and per-batch logging (deferred from WP2 to the TENT step, where
+they first mean something), and WP3–WP8.
+
+**Known issues / limitations:**
+- `scripts/download_corruptions.py` is committed but untested.
+- The proposal PDF's title block has only "Vivek" — no full name, roll number, department or
+  supervisor name (the user was asked and has not supplied them).
+- SAR's `collect_params` layer-exclusion question is unresolved (§13).
+- Two Git commit hashes are unverified (§4).
+- A `pkg_resources` deprecation warning prints on every RobustBench import (cosmetic).
+
+---
+
+## 10. Technical reasoning, assumptions and open questions
+
+### Why these choices (beyond the locked decisions in `CLAUDE.md` §4)
+
+- **Reproduce baselines before building the method.** If our TENT does not match published TENT,
+  any AACE-TTA comparison is meaningless — the difference could be our framework, not the method.
+  This is why WP2/WP3 come before WP5 and have hard numeric acceptance criteria.
+- **Severity 5 only.** The hardest setting, where TTA matters most and where all the comparison
+  numbers exist. Lower severities would multiply runtime fivefold for little scientific gain.
+- **3 seeds minimum, mean ± std.** TTA results are noisy; a single-seed difference of a few tenths
+  of a percent is not evidence.
+- **Config files over hard-coded settings.** Every thesis number must be traceable to an exact
+  configuration.
+- **Memory-mapping the `.npy` files** (`mmap_mode="r"`) in the dataset check — reads headers only,
+  so validation is instant instead of loading 2.9 GB.
+
+### Assumptions currently in force
+1. TENT and SAR are required baselines; EATA, CoTTA, FATA and ImageNet-C are optional
+   (supervisor approved without singling this out).
+2. The AACE repository has no licence → we implement from the published formula and cite the
+   paper, rather than copying their file.
+3. The CoTTA paper's continual numbers are the right acceptance targets, because our protocol
+   matches theirs (same models, batch 200, severity 5, 15 corruptions, no reset).
+4. ρ = 0.05 (SAR's default) is the starting point for AACE-TTA, not the AACE paper's 0.2, because
+   the rest of the method follows SAR. ρ is an ablation axis anyway.
+
+### Open questions to resolve during WP2–WP5
+1. **Which BN layers to adapt.** SAR excludes the network's top block (`layer4` / `blocks.9-11`),
+   but those names don't exist in WideResNet-28-10. Decide one rule, apply it to **both** SAR and
+   AACE-TTA, and document it. Getting this wrong invalidates the headline comparison.
+2. **Optimizer for AACE-TTA.** TENT's official config uses **Adam** (lr 1e-3); SAR uses **SGD**
+   (momentum 0.9); the smoke test used SGD. Since AACE-TTA is "SAR with a different perturbation",
+   SGD+momentum is the consistent choice — but each baseline should keep its own paper's optimizer
+   while AACE-TTA matches SAR's. Confirm and document.
+3. **Normalized vs unnormalized perturbation.** SAR normalizes by ‖g‖; the AACE authors do not by
+   default. Planned as an ablation; pick a primary setting.
+4. **SAR's reliable-sample filter and model-recovery reset** — are they part of the AACE-TTA
+   "core" or only of the "+filter" variant? Current plan: core = perturbation swap only;
+   "+filter" = with SAR's filter. The reset behaviour must be identical in both SAR and AACE-TTA
+   or the collapse comparison is confounded.
+5. **Forgetting measurement cadence.** Plan: evaluate a *copy* of the adapted model on the clean
+   test set after each corruption. Confirm the copy approach (it must not disturb the stream, and
+   BN statistics handling in the copy needs care — evaluate with `eval()` or with batch stats?).
+6. Full name / roll number / department / supervisor name for the proposal's title block.
+
+### Ideas noted for later
+- Add **BN-Stats Adapt** (`third_party/tent/norm.py`) as a cheap extra baseline: it isolates how
+  much of any method's benefit comes from BN statistics rather than from the optimizer.
+- A learning-notes document collecting the ML concepts as they are taught (offered, not yet
+  created).
+- A concept quiz for the student (offered, not yet created).
+- GroupNorm/LayerNorm backbone to enable the batch-size-1 ablation.
+
+---
+
+## 11. Continuation roadmap
+
+Ordered work packages. No dates — the user has explicitly forbidden timelines.
+
+| WP | Task | Files involved | Depends on | Expected outcome | How to verify |
+|---|---|---|---|---|---|
+| **2** | **Evaluation framework + Source-only.** Continual stream over the 15 corruptions at severity 5, batch 200, no reset; per-corruption and mean error; forgetting hook; seeding; YAML configs; `run_tta.py` entry point | `src/datasets/cifar_c.py`, `src/utils/{metrics,logging,seed}.py`, `src/methods/source.py`, `scripts/run_tta.py`, `configs/source_cifar10.yaml` | WP1 ✅ | A reusable, method-agnostic test bench | **Mean Source error ≈ 43.5% (CIFAR-10-C) and ≈ 46.4% (CIFAR-100-C)** |
+| **3** | **TENT and SAR** in the same framework. Port SAR carefully: fix `margin_e0` to `0.4·ln(C)`, resolve the layer-exclusion question | `src/methods/{tent,sar}.py`, `src/methods/sam.py`, configs | WP2 | Trustworthy baselines | TENT-continual ≈ **20.7%** (CIFAR-10-C) and ≈ **60.9%** (CIFAR-100-C); SAR close to its official code's behaviour |
+| **4** | **AACE loss as a tested module.** Unit-test against `third_party/AACE/adversarial_cross_entropy.py` on fixed inputs; re-test the growing-gradient property | `src/losses/{entropy,aace}.py`, `tests/` or `scripts/check_aace_loss.py` | WP2 | A verified loss | Values match the reference implementation bit-for-bit on identical inputs |
+| **5** | **AACE-TTA** (core + "+filter" + normalized/unnormalized), wrapping perturb/restore in a proper SAM-style class | `src/methods/aace_tta.py`, `src/methods/sam.py` | WP3, WP4 | The method runs the full stream and logs every RQ3 metric | Completes CIFAR-10-C without NaN; all metrics logged |
+| **6** | **Main experiments**: {Source, TENT, SAR, AACE-TTA, (+filter)} × {CIFAR-10-C, CIFAR-100-C} × 3 seeds | configs, `logs/`, `results/` | WP5 | Error and forgetting tables, mean ± std | ~30 runs complete; results reproducible from configs |
+| **7** | **Analysis and ablations**: gradient norm, perturbation cosine consistency, collapse indicator over the stream; batch size {4,8,16,32,64}, ρ, η, target mode | `notebooks/`, `results/`, `docs/figures/` | WP6 | The figures that explain *why* | Plots show (or refute) H1; ablation tables complete |
+| **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
+
+**WP2 status:** stream + Source-only ✅ (acceptance passed). Forgetting hook and per-batch
+logging move into WP3 step 1.
+
+### ⭐ Start here
+**WP3, step 1: `src/methods/tent.py`.** Port `third_party/tent/tent.py` (configure BN-only,
+entropy, Adam lr 1e-3 β 0.9 wd 0, 1 step, return the pre-update outputs) into the `Source`-style
+interface, register it in `run_tta.py`'s `build_method()`, add `configs/tent_cifar{10,100}.yaml`,
+and add the forgetting hook. Settle open question 5 (§10) with the student first. Acceptance:
+≈ 20.7% / ≈ 60.9%. Deliver as **one step**, then wait for the output.
+
+---
+
+## 12. Teaching material already delivered
+
+The student asked to learn as the project proceeds; these explanations have already been given
+and need not be repeated from scratch (build on them instead):
+
+- **Ten core concepts:** tensors/GPU, model-as-parameterised-function, logits/softmax/argmax,
+  loss functions (cross-entropy needs labels, entropy does not), gradients/backprop/optimizer/
+  learning rate, distribution shift, **Batch Normalization and why it is the key to TTA**, why
+  entropy minimization can collapse, sharp vs flat minima and SAM, and the AACE premise.
+- **Research habits:** reproducibility, verifying inputs by checksum, testing small before running
+  big, reporting only measured numbers, reproducing baselines first.
+- **Repository layout:** the four groups (inputs / code / outputs / tooling) and the
+  "should this go in Git?" rule of thumb.
+- **What `third_party/` is for:** the student was confused and thought those repos had been
+  executed. They have **not** — clarified explicitly: `third_party/` is *documentation you can
+  execute*, read as reference and used to cross-check our own implementations; nothing in
+  `scripts/` imports from it.
+- **A full line-by-line walkthrough of `check_end_to_end.py`**, including provenance of each part
+  (TENT's entropy formula, AACE's loss, the BN recipe, the perturb/restore structure), plus
+  `requires_grad_`, `.backward()`, `.item()`, `.detach()`, `.clone()`, `zero_grad()` accumulation,
+  `eval()` vs `train()`, `no_grad()`, in-place `sub_`, and `torch.cuda.synchronize()` for timing.
+- **WP2:** memory-mapping and severity slicing, NHWC→NCHW and /255, `Dataset` vs `DataLoader`,
+  `shuffle=False` for a fixed stream, generators, `sys.path` for `src` imports; BN in `eval()`
+  vs `train()` (and why BN-Stats Adapt alone recovers so much), `no_grad()`, the method-as-module
+  interface, online error, mean of per-corruption errors, configs for traceability, why a
+  baseline is reproduced before anything is built on it.
