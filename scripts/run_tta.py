@@ -51,7 +51,8 @@ def build_method(cfg, model):
         cls = SAR if cfg["method"] == "sar" else AACETTA
         return cls(model, NUM_CLASSES[cfg["dataset"]], lr=cfg["lr"], momentum=cfg["momentum"],
                    rho=cfg["rho"], margin_factor=cfg["margin_factor"], reset_em=cfg["reset_em"],
-                   use_filter=cfg.get("filter", True), use_reset=cfg.get("reset", True))
+                   use_filter=cfg.get("filter", True), use_reset=cfg.get("reset", True),
+                   normalize=cfg.get("normalize", True))
     raise ValueError(f"unknown method {cfg['method']!r}")
 
 
@@ -92,25 +93,37 @@ model = load_model(model_name=cfg["model"], dataset=cfg["dataset"],
 load_clean = {"cifar10": load_cifar10, "cifar100": load_cifar100}[cfg["dataset"]]
 x_clean, y_clean = load_clean(n_examples=10000, data_dir=cfg["data_dir"])
 source_stats = bn_source_stats(model)                           # saved before any method touches BN
-clean_source = clean_accuracy(model, x_clean, y_clean, cfg["batch_size"])
+measure_clean = cfg.get("forgetting", True)                     # false only for tuning runs (saves ~1/3 time)
+clean_source = clean_accuracy(model, x_clean, y_clean, cfg["batch_size"]) if measure_clean else None
 method = build_method(cfg, model)
 for key, value in getattr(method, "derived", {}).items():       # values the method computes from the config
     log(f"   {key:<22}{value:.4f}")
 
-n_total = len(CORRUPTIONS) * math.ceil(N_PER_SEVERITY / cfg["batch_size"])
+corruptions = tuple(cfg.get("corruptions", CORRUPTIONS))       # the held-out 4 are used only for tuning
+shuffle_seed = cfg["seed"] if cfg.get("shuffle", False) else None
+log(f"   stream: {len(corruptions)} corruptions, "
+    + ("canonical image order" if shuffle_seed is None else f"images shuffled within each corruption (seed {shuffle_seed})"))
+n_total = len(corruptions) * math.ceil(N_PER_SEVERITY / cfg["batch_size"])
 if args.max_batches:
     n_total = min(n_total, args.max_batches)
     log(f"QUICK TEST: stopping after {n_total} batches; results will NOT be saved")
 
 log("=" * 80)
-log(f"Clean accuracy before adaptation: {clean_source:.2f}%")
-log(f"{'corruption':<22}{'error %':>8}{'clean %':>10}{'clean, src stats %':>21}")
+if measure_clean:
+    log(f"Clean accuracy before adaptation: {clean_source:.2f}%")
+    log(f"{'corruption':<22}{'error %':>8}{'clean %':>10}{'clean, src stats %':>21}")
+else:
+    log("Forgetting measurement OFF (tuning run)")
+    log(f"{'corruption':<22}{'error %':>8}")
 meter = ErrorMeter()
 clean = {}                                                      # corruption -> (as deployed, source stats)
 t_eval = 0.0                                                    # seconds spent on clean evaluation
 
 def end_of(corruption):
     global t_eval
+    if not measure_clean:
+        log(f"{corruption:<22}{meter.errors()[corruption]:>8.2f}")
+        return
     t = time.perf_counter()
     clean[corruption] = (clean_accuracy(model, x_clean, y_clean, cfg["batch_size"]),
                          clean_accuracy(model, x_clean, y_clean, cfg["batch_size"], source_stats))
@@ -124,8 +137,9 @@ current = None
 t0 = t_window = time.perf_counter()
 n_window = 0                                                    # batches timed since t_window
 for i, (corruption, x, y) in enumerate(continual_stream(cfg["dataset"], batch_size=cfg["batch_size"],
-                                                        severity=cfg["severity"],
-                                                        data_dir=cfg["data_dir"]), start=1):
+                                                        severity=cfg["severity"], corruptions=corruptions,
+                                                        data_dir=cfg["data_dir"], shuffle_seed=shuffle_seed),
+                                       start=1):
     if current is not None and corruption != current:
         end_of(current)
         t_window, n_window = time.perf_counter(), 0             # keep eval time out of ms/batch
@@ -153,11 +167,12 @@ for i, (corruption, x, y) in enumerate(continual_stream(cfg["dataset"], batch_si
 end_of(current)
 minutes = (time.perf_counter() - t0) / 60
 
-final = clean[current]
 log("-" * 80)
 log(f"{'MEAN error':<22}{meter.mean_error():>8.2f}")
-log(f"Forgetting after the stream (clean accuracy drop): "
-    f"{clean_source - final[0]:.2f} points as deployed, {clean_source - final[1]:.2f} with source stats")
+if measure_clean:
+    final = clean[current]
+    log(f"Forgetting after the stream (clean accuracy drop): "
+        f"{clean_source - final[0]:.2f} points as deployed, {clean_source - final[1]:.2f} with source stats")
 if resets:
     log(f"Model resets: {len(resets)}  (first at batch {resets[0]}, last at batch {resets[-1]})")
 elif "reset" in batch_rows[0]:
@@ -173,9 +188,11 @@ else:
     with open(out, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["corruption", "error", "clean_acc", "clean_acc_source_stats"])
-        writer.writerow(["before_adaptation", "", f"{clean_source:.2f}", f"{clean_source:.2f}"])
+        fmt = lambda v: "" if v is None else f"{v:.2f}"                  # blank when not measured
+        writer.writerow(["before_adaptation", "", fmt(clean_source), fmt(clean_source)])
         for c, e in meter.errors().items():
-            writer.writerow([c, f"{e:.2f}", f"{clean[c][0]:.2f}", f"{clean[c][1]:.2f}"])
+            a, b = clean.get(c, (None, None))
+            writer.writerow([c, f"{e:.2f}", fmt(a), fmt(b)])
         writer.writerow(["mean", f"{meter.mean_error():.2f}", "", ""])
     out_batches = ROOT / "results" / f"{args.config.stem}_batches.csv"
     with open(out_batches, "w", newline="") as f:

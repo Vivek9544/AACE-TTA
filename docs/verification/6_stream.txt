@@ -13,12 +13,20 @@ severity 5 noisier than severity 1              OK      mean neighbour differenc
 ==========================================================================================
 4. Full continual stream, batch size 200
 cifar10: canonical order, each once             OK      
-cifar10: 750 batches (15 x 50)                  OK      750 batches in 2.2 s
+cifar10: 750 batches (15 x 50)                  OK      750 batches in 1.9 s
 cifar10: batch shape / dtype / range            OK      x (200, 3, 32, 32) float32 in [0, 1]
 cifar10: labels = clean test labels             OK      
 cifar100: canonical order, each once            OK      
-cifar100: 750 batches (15 x 50)                 OK      750 batches in 2.0 s
+cifar100: 750 batches (15 x 50)                 OK      750 batches in 1.8 s
 cifar100: batch shape / dtype / range           OK      x (200, 3, 32, 32) float32 in [0, 1]
 cifar100: labels = clean test labels            OK      
+==========================================================================================
+5. Seeded shuffle within corruptions (WP6 run-to-run variation)
+same seed -> identical stream                   OK      even after other code used the global RNG
+different seeds -> different streams            OK      
+shuffled differs from canonical order           OK      
+corruption order unchanged                      OK      
+every image appears exactly once                OK      20000 images
+labels still belong to their images             OK      
 ==========================================================================================
 ALL STREAM CHECKS PASSED

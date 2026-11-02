@@ -8,7 +8,8 @@ single pass, which is the continual protocol of the CoTTA paper.
 
 Produces exactly the same tensors as RobustBench's load_cifar10c /
 load_cifar100c (shuffle=False), but loads one corruption at a time and reads
-only the requested severity block from disk.
+only the requested severity block from disk. Optionally shuffles the image
+order within each corruption (seeded) to create run-to-run variation (WP6).
 """
 from pathlib import Path
 import numpy as np
@@ -40,10 +41,20 @@ def load_corruption(dataset, corruption, severity=5, data_dir="data", n_examples
 
 
 def continual_stream(dataset, batch_size=200, severity=5, corruptions=CORRUPTIONS,
-                     data_dir="data", n_examples=N_PER_SEVERITY):
-    """Yields (corruption, x, y) batches through all corruptions in order, with no reset."""
+                     data_dir="data", n_examples=N_PER_SEVERITY, shuffle_seed=None):
+    """Yields (corruption, x, y) batches through all corruptions in order, with no reset.
+
+    shuffle_seed=None keeps the canonical image order (as RobustBench / CoTTA). An integer
+    shuffles the images WITHIN each corruption with a private generator, so the stream for a
+    given seed is identical for every method (the methods cannot consume its random numbers);
+    the order of the corruptions never changes.
+    """
+    generator = None if shuffle_seed is None else torch.Generator().manual_seed(shuffle_seed)
     for corruption in corruptions:
         x, y = load_corruption(dataset, corruption, severity, data_dir, n_examples)
+        if generator is not None:
+            perm = torch.randperm(len(x), generator=generator)
+            x, y = x[perm], y[perm]                    # images and labels move together
         loader = DataLoader(TensorDataset(x, y), batch_size=batch_size, shuffle=False)
         for xb, yb in loader:
             yield corruption, xb, yb

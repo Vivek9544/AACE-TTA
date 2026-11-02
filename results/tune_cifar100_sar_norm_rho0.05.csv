@@ -1,0 +1,7 @@
+corruption,error,clean_acc,clean_acc_source_stats
+before_adaptation,,,
+speckle_noise,40.22,,
+gaussian_blur,27.04,,
+spatter,24.95,,
+saturate,26.02,,
+mean,29.56,,

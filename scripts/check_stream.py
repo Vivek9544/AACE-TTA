@@ -1,7 +1,8 @@
 """
 Pipeline check 6: continual corruption stream (WP2 step 1).
 Verifies src/datasets/cifar_c.py: the corruption order, exact equality with
-RobustBench's own loader, and the structure of the full continual stream.
+RobustBench's own loader, the structure of the full continual stream, and
+(WP6) the seeded shuffle within corruptions.
 """
 import sys
 import time
@@ -72,6 +73,28 @@ for dataset, cls in [("cifar10", torchvision.datasets.CIFAR10),
     check(f"{dataset}: batch shape / dtype / range", shapes_ok, f"x ({BATCH}, 3, 32, 32) float32 in [0, 1]")
     check(f"{dataset}: labels = clean test labels", all(torch.equal(torch.cat(v), clean_labels)
                                                         for v in labels.values()))
+
+print("=" * 90)
+print("5. Seeded shuffle within corruptions (WP6 run-to-run variation)")
+TWO = CORRUPTIONS[:2]                                             # 2 corruptions = 100 batches are enough
+def stream(seed):
+    return [(c, xb, yb) for c, xb, yb in continual_stream("cifar10", batch_size=BATCH, data_dir=DATA,
+                                                          corruptions=TWO, shuffle_seed=seed)]
+canonical, s0, s1 = stream(None), stream(0), stream(0 + 1)
+torch.manual_seed(123); torch.rand(10000)                         # a method using the global RNG ...
+s0_again = stream(0)                                              # ... must not change the stream
+same = lambda a, b: all(torch.equal(xa, xb) and torch.equal(ya, yb) for (_, xa, ya), (_, xb, yb) in zip(a, b))
+check("same seed -> identical stream", same(s0, s0_again), "even after other code used the global RNG")
+check("different seeds -> different streams", not torch.equal(s0[0][1], s1[0][1]))
+check("shuffled differs from canonical order", not torch.equal(s0[0][1], canonical[0][1]))
+check("corruption order unchanged", [c for c, _, _ in s0] == [c for c, _, _ in canonical])
+key = lambda img: hash(img.numpy().tobytes())                     # identifies an image by its pixels
+original = [(key(img), int(lbl)) for _, xb, yb in canonical for img, lbl in zip(xb, yb)]
+label_of = dict(original)
+seen = [(key(img), int(lbl)) for _, xb, yb in s0 for img, lbl in zip(xb, yb)]
+check("every image appears exactly once", sorted(k for k, _ in seen) == sorted(k for k, _ in original),
+      f"{len(seen)} images")
+check("labels still belong to their images", all(label_of[k] == lbl for k, lbl in seen))
 
 print("=" * 90)
 print("ALL STREAM CHECKS PASSED" if all(results) else "SOME CHECKS FAILED")

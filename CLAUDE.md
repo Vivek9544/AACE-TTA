@@ -23,7 +23,8 @@
 7. **Never assume a discussed feature exists.** `src/` currently contains the WP2 framework
    (stream, error metric, seeding, forgetting measurement), the shared BN setup, the entropy
    loss, the verified AACE loss, the SAM perturb/restore helper, and four methods: Source, TENT,
-   SAR and AACE-TTA (§5, §9). No run queue, no seed randomness, no analysis notebooks yet.
+   SAR and AACE-TTA (§5, §9), plus the WP6 infrastructure (seeded shuffle, `normalize:` key,
+   run queue, held-out ρ tuning). No WP6 main runs and no analysis notebooks yet.
 8. **Never fabricate experimental results.** Every number in §6 and in `PROJECT_HANDOVER.md` §7
    came from a command the user actually ran and pasted back. Numbers taken from papers are
    explicitly labelled as such. If you produce a new number, it must come from a real run whose
@@ -31,8 +32,8 @@
 9. **Match existing conventions** (§8): module docstring, numbered print sections, a `check()`
    helper that appends to `results`, and a final `ALL ... PASSED` / `SOME CHECKS FAILED` line.
 10. **Continue from §9 "Immediate next step".** Source-only, TENT and SAR all match published
-    numbers; WP3–WP5 are complete (AACE-TTA has first single-run results); next is preparing
-    WP6 — three decisions in §9 come first.
+    numbers; WP3–WP5 are complete (AACE-TTA has first single-run results); WP6 preparation is
+    complete (decisions + held-out tuning, §6/§9); next is building the WP6 main-run configs.
 11. **Do not ask the user questions answered in this file** (hardware, versions, paths, decisions,
     professor's approval, dataset locations).
 12. **Update this file and `PROJECT_HANDOVER.md`** whenever an architectural decision, experiment,
@@ -59,7 +60,7 @@
 | **Type** | Bachelor Thesis Project (BTP), single student |
 | **Student** | Vivek (first name only given; full name/roll/department **not supplied** — title block of the proposal PDF still says only "Vivek") |
 | **Domain** | Deep learning · Test-Time Adaptation (TTA) · out-of-distribution robustness · sharpness-aware optimization |
-| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 preparation next. |
+| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 preparation done: seeded shuffle, run queue, held-out ρ tuning + noise floor (§6). WP6 main runs next. |
 | **Project root** | `C:\E drive\Anti Gravity\BTP\aace-tta` (Windows; **path contains spaces — always quote it**) |
 | **Git** | Local repository, branch `main`. No remote configured. |
 
@@ -198,6 +199,8 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 │   ├── cifar10/corruptions/Standard.pt                      292 MB
 │   └── cifar100/corruptions/Hendrycks2020AugMix_ResNeXt.pt   27.7 MB
 ├── configs/                   {source,tent,sar,aace_tta}_cifar{10,100}.yaml (one config per run)
+│   └── tune/                  48 held-out tuning configs (4 held-out corruptions, forgetting off):
+│                              unnorm ρ grid, normalized ρ 0.05, ρ = 0 control, normalized × seeds 0-2
 ├── data/                                                             [gitignored]
 │   ├── cifar-10-batches-py/   clean CIFAR-10 (10,000 test images)
 │   ├── cifar-100-python/      clean CIFAR-100 (10,000 test images)
@@ -245,8 +248,9 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 | `check_datasets.py` | All 4 datasets: counts, array shapes/dtype, label alignment, RobustBench loader, writes the 16-panel figure | ✅ passes |
 | `check_models.py` | Loads both RobustBench models from `checkpoints/`, clean accuracy in mini-batches of 200, peak memory | ✅ passes |
 | `check_end_to_end.py` | 6 sections: gradient behaviour, source accuracy under corruption, BN-only setup, one AACE-TTA update, 5-batch stream, TENT-vs-AACE timing | ✅ passes |
-| `check_stream.py` | Verifies `src/datasets/cifar_c.py`: order, **bit-identical to RobustBench's loader** (15/15, both datasets), severity slicing, 750-batch structure, labels | ✅ passes |
-| `run_tta.py` | **Experiment entry point.** `python scripts\run_tta.py configs\<name>.yaml [--log-every N] [--max-batches N]` → per-corruption online error, clean accuracy after each corruption (forgetting A and B), mean, saved to `results/<name>.csv`; live log in `logs/<name>.log` (`Get-Content logs\<name>.log -Wait`). `--max-batches` = quick timing test, saves nothing. Sets `expandable_segments` before importing torch. `build_method()` maps `cfg["method"]` to a class; logs the method's `derived` values and every reset; writes `results/<name>_batches.csv` from the method's `.stats` | ✅ works (Source, TENT, SAR) |
+| `check_stream.py` | Verifies `src/datasets/cifar_c.py`: order, **bit-identical to RobustBench's loader** (15/15, both datasets), severity slicing, 750-batch structure, labels; section 5 (WP6): seeded shuffle reproducible, unaffected by the global RNG, a permutation with labels attached | ✅ passes (incl. section 5) |
+| `run_queue.py` | Runs configs back-to-back, each in its own `run_tta.py` process: `python scripts\run_queue.py configs\tune\*.yaml [--force] [--max-batches N]`. Expands wildcards itself (PowerShell does not); **skips configs whose results CSV has a mean row**; appends to `logs/queue.log`; ends with a summary table; exit 1 if any run failed. In smoke-test mode the error column is blank | ✅ works (48 tuning runs) |
+| `run_tta.py` | **Experiment entry point.** `python scripts\run_tta.py configs\<name>.yaml [--log-every N] [--max-batches N]` → per-corruption online error, clean accuracy after each corruption (forgetting A and B), mean, saved to `results/<name>.csv`; live log in `logs/<name>.log` (`Get-Content logs\<name>.log -Wait`). `--max-batches` = quick timing test, saves nothing. Sets `expandable_segments` before importing torch. `build_method()` maps `cfg["method"]` to a class; logs the method's `derived` values and every reset; writes `results/<name>_batches.csv` from the method's `.stats`. Optional config keys: `corruptions` (default the 15), `shuffle` (default false; true → images shuffled within each corruption with seed `seed`), `normalize`, `filter`, `reset` (default true), `forgetting` (default true; false skips clean evaluation, CSV clean columns blank) | ✅ works (all four methods) |
 | `check_aace_loss.py` | `src/losses/aace.py` vs `third_party/AACE` (read only here): values + gradients, all 3 modes, target properties, grad = p − t, growing label gradient, saturation, GPU | ✅ passes (`docs/verification/8_aace_loss.txt`) |
 | `check_memory.py` | VRAM free at start; 6 TENT steps on each model: ms/step, peak allocated/reserved, fits-in-VRAM check. `--expandable` flag | ✅ passes with `--expandable` |
 | `download_clean_cifar.py` | torchvision download of clean CIFAR-10/100 | ✅ ran |
@@ -428,6 +432,55 @@ Largest C100 gains mid-stream: fog −0.50, frost −0.41, glass −0.29.
   behaviour w.r.t. BN parameters on real data is what RQ3 measures.)
 - Saturated logits (gap 120): reference returns NaN, ours 0.0 (deliberate `clamp_min(1e-12)`).
 
+### 🎛️ WP6 held-out tuning (configs/tune/, results/tune_*.csv) — 48 runs
+
+Stream: the 4 **held-out** corruptions (speckle_noise → gaussian_blur → spatter → saturate,
+severity 5, 200 batches), never the 15 test corruptions. Everything else as the main SAR /
+AACE-TTA configs; `forgetting: false`. ~2.5 (C100) / ~3.1 (C10) min per run.
+
+**Mean held-out error (%), canonical image order:**
+
+| ρ | 0 (no SAM) | 0.005 | 0.01 | 0.02 | 0.05 | 0.1 | 0.2 | 0.5 | norm. 0.05 |
+|---|---|---|---|---|---|---|---|---|---|
+| SAR C10 | 15.98 | 15.97 | 15.99 | 15.97 | 15.97 | 15.98 | 15.97 | 15.99 | 15.97 |
+| AACE C10 | 15.98 | 15.98 | 15.96 | 15.94 | 15.97 | 15.97 | 15.93 | 15.86 | 15.95 |
+| SAR C100 | 29.41 | 29.44 | 29.48 | 29.55 | 29.69 | 29.86 | 29.74 | 29.58 | 29.56 |
+| AACE C100 | 29.41 | 29.39 | 29.41 | 29.41 | 29.62 | 29.77 | 29.72 | 30.51 | 29.39 |
+
+(ρ columns 0.005–0.5 are unnormalized, ε = ρ·g.) Mean ‖g‖ on this stream: SAR 0.567 / 1.95,
+AACE 4.27 / 6.22 (C10 / C100).
+
+**Noise floor — normalized ρ 0.05, `shuffle: true`, seeds 0 / 1 / 2:**
+
+| | seeds | SD | AACE − SAR, same seed |
+|---|---|---|---|
+| SAR C10 | 16.08 / 15.96 / 15.88 | 0.10 | |
+| AACE C10 | 16.06 / 15.95 / 15.88 | 0.09 | −0.02 / −0.01 / 0.00 |
+| SAR C100 | 29.78 / 29.69 / 29.74 | 0.05 | |
+| AACE C100 | 29.58 / 29.53 / 29.59 | 0.03 | **−0.20 / −0.16 / −0.15** |
+
+Findings:
+- **ρ = 0 correctness test passed:** SAR and AACE-TTA at ρ = 0 are bit-identical (all 200
+  per-batch errors, loss2 difference 0.0, same resets) on both datasets — the methods differ only
+  in the perturbation, nothing leaks between the two passes.
+- **C10: ρ has no measurable effect** — the whole grid spans 0.13 points, less than the 0.20
+  seed range. The apparent best (AACE ρ 0.5) is noise.
+- **C100: smaller ρ is better for both**, sliding towards ρ = 0. On this short stream SAR's
+  normalized SAM is 0.15 worse than no SAM (~3 SD); AACE's perturbation is neutral (29.39 vs
+  29.41). So "AACE beats SAR" may be "AACE avoids SAR's harm" — the full-stream ρ = 0 control
+  must separate these (SAM's claimed benefit is long-stream stability).
+- **C100: AACE-TTA < SAR on every seed** by 0.15–0.20 (paired; image-order luck moves both
+  methods together) — consistent with the full-stream −0.19. First evidence-like result for H2;
+  held-out, short stream.
+- **Resets are confounded with ρ:** C10 ρ = 0 has 8 (false-alarm, `saturate`) resets vs 0–4 with
+  SAM, because the reset EMA uses entropy *at the perturbed point*, which a perturbation raises.
+  Reset counts partly measure perturbation size, not model health — caveat for RQ3.
+
+**Decision (user, WP6): matched-length unnormalized ρ** = 0.05 / mean held-out ‖g‖, rounded to
+the grid — **SAR C10 0.1, SAR C100 0.02, AACE C10 0.01, AACE C100 0.01**. Argmin selection was
+rejected (C10 is noise; C100 slides to ρ = 0). Matched length makes normalized vs unnormalized
+differ only in whether ε's size follows ‖g‖ over the stream (H1).
+
 ### GPU memory and speed (`check_memory.py`, `run_tta.py --max-batches 50`)
 
 | | Default allocator | `expandable_segments:True` |
@@ -601,19 +654,32 @@ Toy cross-checks: refactored SAR still 0.0 from `third_party/SAR`; AACE-TTA ≤ 
 `filter:`/`reset:` in configs; off = WP7 ablation); the AACE perturbation uses the **reliable
 samples only**.
 
+**WP6 preparation:** seeded shuffle in `continual_stream(shuffle_seed=)` (+ `check_stream.py`
+section 5, passed), `normalize:` / `corruptions:` / `shuffle:` / `forgetting:` config keys,
+`scripts/run_queue.py`, 48 held-out tuning runs (§6).
+
+**Decisions (user, WP6):**
+- **Run-to-run randomness = shuffle images within each corruption by `seed`** (private
+  `torch.Generator`, identical stream for every method; corruption order never changes).
+- **Both perturbation forms in the main table**: normalized (ρ 0.05) and unnormalized with
+  **matched-length ρ** (SAR 0.1 / 0.02, AACE 0.01 / 0.01 for C10 / C100), chosen on the held-out
+  corruptions only.
+- **Add a full-stream ρ = 0 control** (SAM off; one config per dataset, since ρ = 0 is the same
+  algorithm for SAR and AACE-TTA — proven bit-identical) to separate "AACE helps" from "SAR's
+  SAM hurts".
+
 ### Not started ⬜
-Run queue, seed randomness, SAR rerun with cosine, every multi-run experiment, analysis figures.
+WP6 main runs (incl. SAR rerun with cosine), analysis figures, WP7 ablations.
 
-### ⭐ Immediate next step — prepare Work Package 6 (decide first, then build)
+### ⭐ Immediate next step — WP6 main runs
 
-| Decision | Why it is needed |
+| | |
 |---|---|
-| **1. Source of run-to-run randomness** | The pipeline is fully deterministic: `seed` currently changes nothing, so "3 seeds" would be 3 identical runs. Options: shuffle image order *within* each corruption by seed, or vary the *corruption order* by seed. Must be identical for all methods. |
-| **2. Normalized vs unnormalized perturbation in the main table** | With normalization AACE only changes ε's direction (gains 0.04 / 0.19 pts). The unnormalized variant (AACE authors' default) lets AACE's 3–9× larger gradient act. Needs a `normalize:` config key and SAR + AACE-TTA runs in both forms; ρ for unnormalized must be chosen (held-out corruptions). |
-| **3. Run queue** | One script that runs a list of configs back-to-back (and skips ones whose results exist) — ~30+ runs in WP6. |
+| **Build** | `configs/main/` (or similar), all with `shuffle: true`, seeds 0/1/2, full 15-corruption stream, forgetting on: SAR norm, AACE-TTA norm, SAR unnorm, AACE-TTA unnorm, ρ = 0 control — × 2 datasets × 3 seeds = 30 runs; plus Source and TENT reference runs (Source is order-independent within a corruption → 1 run suffices; TENT × 3 seeds). |
+| **Then** | Smoke test (`--max-batches 5`), full queue, aggregate mean ± SD and paired AACE − SAR differences per seed. |
+| **Caveats** | Reset counts are confounded with ρ (§6 tuning); compare collapse via error/forgetting trajectories, not resets alone. The canonical-order runs in `results/{sar,aace_tta}_cifar*.csv` stay as the published-protocol reference. |
 
-Then WP6 (experiments) → WP6 (experiments) →
-WP7 (analysis/ablations) → WP8 (extensions + thesis). Full detail in `PROJECT_HANDOVER.md` §14.
+Then WP7 (analysis/ablations) → WP8 (extensions + thesis). Full detail in `PROJECT_HANDOVER.md` §11.
 
 ---
 

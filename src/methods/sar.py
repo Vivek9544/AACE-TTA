@@ -9,6 +9,8 @@ Differences from the reference, all decided for the CIFAR port:
       margin  E_0 = 0.4 * ln C                (SAR: 0.4 * ln 1000)
       reset   e_m = 0.2 * ln C / ln 1000      (SAR: 0.2)
   - the reliable-sample filter and the model recovery can be switched off (ablation only)
+  - the perturbation can be unnormalized, eps = rho * g instead of rho * g / ||g||
+    (the AACE authors' default; SAR always normalizes)
 
 AACE-TTA (src/methods/aace_tta.py) subclasses this class and overrides only
 perturbation_loss() and the SAM direction, so everything else is shared code.
@@ -26,12 +28,13 @@ class SAR(nn.Module):
     sam_sign = +1                                      # ascend the perturbation loss (entropy)
 
     def __init__(self, model, num_classes, lr=0.00025, momentum=0.9, rho=0.05,
-                 margin_factor=0.4, reset_em=0.2, ema_factor=0.9, use_filter=True, use_reset=True):
+                 margin_factor=0.4, reset_em=0.2, ema_factor=0.9, use_filter=True, use_reset=True,
+                 normalize=True):
         super().__init__()
         self.model = model
         params = configure_bn(model)
         self.optimizer = torch.optim.SGD(params, lr=lr, momentum=momentum)
-        self.sam = SAM(params, rho=rho, sign=self.sam_sign, normalize=True)
+        self.sam = SAM(params, rho=rho, sign=self.sam_sign, normalize=normalize)
         self.margin = margin_factor * math.log(num_classes)
         self.reset_em = reset_em * math.log(num_classes) / math.log(1000)
         self.ema_factor = ema_factor

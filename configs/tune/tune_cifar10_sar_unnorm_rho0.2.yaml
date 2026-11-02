@@ -1,0 +1,21 @@
+# rho tuning on the 4 HELD-OUT corruptions (never the 15 test corruptions).
+# sar, cifar10, unnormalized perturbation, rho = 0.2.
+# Otherwise identical to configs/sar_cifar10.yaml. Selection criterion: mean error.
+method: sar
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+corruptions: [speckle_noise, gaussian_blur, spatter, saturate]
+lr: 0.00025
+momentum: 0.9
+rho: 0.2
+normalize: false
+margin_factor: 0.4
+reset_em: 0.2
+filter: true
+reset: true
+forgetting: false        # tuning only needs the error; skips clean evaluation
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

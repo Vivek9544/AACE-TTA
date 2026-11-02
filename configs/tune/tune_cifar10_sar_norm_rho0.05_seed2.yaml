@@ -1,0 +1,22 @@
+# Noise floor on the 4 HELD-OUT corruptions: run-to-run spread from the image order.
+# sar, cifar10, normalized rho = 0.05, images shuffled within each corruption (seed 2).
+# Otherwise identical to configs/tune/tune_cifar10_sar_norm_rho0.05.yaml.
+method: sar
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+corruptions: [speckle_noise, gaussian_blur, spatter, saturate]
+lr: 0.00025
+momentum: 0.9
+rho: 0.05
+normalize: true
+margin_factor: 0.4
+reset_em: 0.2
+filter: true
+reset: true
+forgetting: false        # tuning only needs the error; skips clean evaluation
+seed: 2
+shuffle: true           # seeded shuffle within each corruption
+data_dir: data
+checkpoint_dir: checkpoints

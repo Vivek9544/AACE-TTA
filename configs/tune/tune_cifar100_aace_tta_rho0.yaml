@@ -1,0 +1,22 @@
+# rho tuning on the 4 HELD-OUT corruptions (never the 15 test corruptions).
+# aace_tta, cifar100, rho = 0: NO perturbation (SAM switched off) - control.
+# At rho = 0 SAR and AACE-TTA are the same algorithm, so their results must be identical.
+# Otherwise identical to configs/aace_tta_cifar100.yaml.
+method: aace_tta
+dataset: cifar100
+model: Hendrycks2020AugMix_ResNeXt
+severity: 5
+batch_size: 200
+corruptions: [speckle_noise, gaussian_blur, spatter, saturate]
+lr: 0.00025
+momentum: 0.9
+rho: 0.0
+normalize: false
+margin_factor: 0.4
+reset_em: 0.2
+filter: true
+reset: true
+forgetting: false        # tuning only needs the error; skips clean evaluation
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints
