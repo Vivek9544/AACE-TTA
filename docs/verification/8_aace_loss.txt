@@ -1,0 +1,37 @@
+﻿================================================================================
+1. Same values and gradients as the reference (mode 'ada', threshold 0)
+C=10: loss + gradient match (8 cases)           OK      max |diff| loss 0.0e+00, grad 0.0e+00
+C=100: loss + gradient match (8 cases)          OK      max |diff| loss 0.0e+00, grad 0.0e+00
+================================================================================
+2. Other target modes (ablation axis)
+mode 'const' matches the reference              OK      max |diff| 0.0e+00
+mode 'rand' matches the reference               OK      max |diff| 0.0e+00
+================================================================================
+3. Properties of the target and the gradient
+target is 0 on the (pseudo-)label class         OK      
+target sums to 1                                OK      
+target carries no gradient                      OK      
+gradient w.r.t. logits = p - t                  OK      
+================================================================================
+4. Gradient on the label logit as confidence grows (10 classes)
+      p_y   cross-entropy        entropy           AACE
+    0.100          0.9000         0.0000         0.1000
+    0.232          0.7680         0.1782         0.2320
+    0.451          0.5491         0.4952         0.4509
+    0.858          0.1415         0.4859         0.8585
+    0.978          0.0218         0.1281         0.9782
+    0.997          0.0030         0.0240         0.9970
+    1.000          0.0004         0.0041         0.9996
+AACE label gradient = p_y at every point        OK      
+AACE label gradient grows with confidence       OK      
+cross-entropy label gradient shrinks            OK      
+entropy label gradient small when confident     OK      0.0041 at p_y = 1.000
+================================================================================
+5. Saturated prediction (other classes underflow to 0 in float32)
+   reference loss: nan   ours: 0.0
+ours stays finite where the target is undefined OK      
+================================================================================
+6. GPU result equals the CPU reference
+cuda loss matches the CPU reference             OK      max |diff| 4.3e-07
+================================================================================
+ALL AACE LOSS CHECKS PASSED

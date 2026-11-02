@@ -418,6 +418,11 @@ only some scripts, `docs/.gitkeep` not listed) — all corrected in `CLAUDE.md`.
    redone with sharpened logits.
 5. Results (E9): 20.12% / 32.37%, no collapse, forgetting < 1 point, 3 false-alarm resets.
 
+### Phase I — WP4: the AACE loss
+`src/losses/aace.py` written from the paper's definition (the AACE repo has no licence; it is
+read only by `scripts/check_aace_loss.py`). Only threshold 0 is implemented: with th > 0 the
+reference's target sums to 1 + pp_adv, a quirk not worth replicating. Result (E10): exact match.
+
 ---
 
 ## 5. Script-by-script reference
@@ -625,8 +630,16 @@ AACE-TTA's will be compared with.
 SAM, so their gap is not attributable to SAM alone; a "TENT with SAR's optimizer" control is a
 candidate WP7 ablation. AACE-TTA vs SAR has no such confound.
 
+### Experiment E10 — AACE loss verification (WP4) ✅
+`scripts/check_aace_loss.py` → `docs/verification/8_aace_loss.txt`. Max |diff| to the reference
+**0.0** for loss and gradient (C = 10/100, scales 0.5–10, pseudo/random labels) and for the
+`const`/`rand` modes; GPU vs CPU 4.3e-07. Gradient = p − t; label-logit gradient equals p_ŷ
+exactly (0.100 → 0.9996) while cross-entropy falls 0.900 → 0.0004 and entropy peaks (~0.50 at
+p_ŷ ≈ 0.45–0.86) then falls to 0.0041. Full table in `CLAUDE.md` §6. Saturated logits: reference
+NaN, ours 0.0. *Still synthetic and w.r.t. logits* — the real-stream test of the premise is RQ3.
+
 ### Proposed, NOT executed
-Everything in WP4 onward: AACE loss module, AACE-TTA runs, the forgetting measurements,
+Everything in WP5 onward: AACE-TTA runs, the forgetting measurements,
 the stability analysis, all ablations (batch size, ρ, η, normalized vs unnormalized, with/without
 SAR's filter, AACE target mode), EATA/CoTTA, ImageNet-C.
 
@@ -719,9 +732,11 @@ run monitoring and quick-test flags; memory-spill bug fixed (E8, §7 #13).
 **Also completed (WP3 step 2):** SAR matches PSMT's published row (E9); per-batch statistics
 logging; WP3 complete.
 
-**In progress:** nothing. Next is WP4, the AACE loss module (see `CLAUDE.md` §9).
+**Also completed (WP4):** AACE loss module, exact match to the reference (E10).
 
-**Pending:** perturbation-direction consistency metric (RQ3), WP4–WP8.
+**In progress:** nothing. Next is WP5, AACE-TTA (see `CLAUDE.md` §9).
+
+**Pending:** perturbation-direction consistency metric (RQ3), run queue, WP5–WP8.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -801,15 +816,14 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **7** | **Analysis and ablations**: gradient norm, perturbation cosine consistency, collapse indicator over the stream; batch size {4,8,16,32,64}, ρ, η, target mode | `notebooks/`, `results/`, `docs/figures/` | WP6 | The figures that explain *why* | Plots show (or refute) H1; ablation tables complete |
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
-**WP2 status:** stream + Source-only ✅. **WP3 status:** TENT ✅, SAR ✅ — complete.
+**WP2:** ✅. **WP3:** TENT ✅, SAR ✅. **WP4:** AACE loss ✅.
 
 ### ⭐ Start here
-**WP4: `src/losses/aace.py` + `scripts/check_aace_loss.py`.** Implement AACE from the formula
-(adaptive mode, th = 0, target built under `no_grad`, per-sample KL), check values and gradients
-against `third_party/AACE/adversarial_cross_entropy.py` with `torch.allclose` (reading the
-reference from a *check script* is fine; `src/` must not import it), and re-test the
-growing-gradient property. Then WP5 builds `aace_tta.py` on `SAM(sign=-1)`. Open question 4
-(does AACE-TTA core include SAR's filter and reset?) must be settled before WP5.
+**WP5: `src/methods/aace_tta.py`** on `SAM(sign=-1)` + `aace()` + shared `configure_bn()`, same
+optimizer/lr/ρ as SAR. **First settle open question 4 with the student** (does the core keep SAR's
+filter and recovery reset; are pseudo-labels taken on all or only reliable samples), then add the
+perturbation-cosine statistic, configs, a one-step cross-check against `check_end_to_end.py`'s
+`aace_tta_step()`, and `--max-batches 50` quick tests before full runs.
 
 ---
 
