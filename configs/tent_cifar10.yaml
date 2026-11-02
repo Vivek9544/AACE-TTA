@@ -1,0 +1,14 @@
+# TENT, CIFAR-10-C, continual protocol (no reset). Optimizer: Adam, 1 step per batch,
+# settings from third_party/tent/cfgs/tent.yaml.
+# Acceptance target: mean error ~20.7% (CoTTA, CVPR 2022, Table 2, TENT-continual).
+method: tent
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+lr: 0.001            # write 0.001, not 1e-3: PyYAML reads 1e-3 as a string
+beta: 0.9
+weight_decay: 0.0
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

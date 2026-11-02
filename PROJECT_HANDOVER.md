@@ -362,9 +362,12 @@ checks were then archived with
 | `091c41a` | Add pre-trained model check (mini-batched, weights in checkpoints/) | 1 file: `check_models.py` (committed **before** the end-to-end test) |
 | `baee2a9` | Add end-to-end AACE-TTA smoke test | 1 file, 152 insertions |
 | `232cfb1` | Update README rebuild steps; save verification outputs | `README.md` + 5 files in `docs/verification/` |
-| *(user)* | Add continual CIFAR-C corruption stream (WP2 step 1) | `src/datasets/cifar_c.py`, `scripts/check_stream.py`, `docs/verification/6_stream.txt` |
+| `f9aaf9c` | Add Source-only evaluation; reproduces published CIFAR-10-C/100-C errors (WP2) | `CLAUDE.md`, `PROJECT_HANDOVER.md` (first commit of both), Source configs + CSVs, `run_tta.py`, `src/datasets/cifar_c.py`, `src/methods/source.py`, `src/utils/{metrics,seed}.py` |
+| *(next)* | TENT commit (WP3 step 1) | TENT files + `check_stream.py`, `check_memory.py`, `docs/verification/{6_stream,7_memory}.txt` |
 
-Hashes up to `232cfb1` verified with `git log` in the WP2 session.
+Hashes verified with `git log`. **The separate WP2-step-1 commit never happened**:
+`cifar_c.py` went in with `f9aaf9c`, while `check_stream.py` stayed untracked and
+`6_stream.txt` was never written — both added in the TENT commit.
 
 ### Phase F — WP2: evaluation framework and Source-only (WP2 session)
 The handover documents were checked against the disk first; they were accurate apart from
@@ -385,6 +388,21 @@ only some scripts, `docs/.gitkeep` not listed) — all corrected in `CLAUDE.md`.
    that return the logits used for that batch's prediction (online error, scored before any
    update). Result: **43.52% / 46.44%** vs published 43.5% / 46.4%, every corruption matching
    after rounding — the framework is confirmed (experiment E6, §6).
+
+### Phase G — WP3 step 1: TENT, forgetting, and the memory-spill bug
+1. **Forgetting definition decided with the student** (open question 5): log both variants,
+   report **A "as deployed"** for RQ2 (adapted model in `eval()`; because TENT's setup sets BN
+   running stats to `None`, BN still uses the clean batch's statistics — EATA's definition);
+   **B** restores the saved source running stats as a drift diagnostic. Always measured on a
+   `deepcopy` so the stream is never disturbed.
+2. **TENT** (`src/methods/tent.py`) with the shared `configure_bn()` (`src/methods/bn.py`) and
+   `entropy()` (`src/losses/entropy.py`); Adam as in TENT's official config; no reset. Results:
+   21.08% / 60.86% (E7).
+3. **Bug: CIFAR-100 TENT took 292.5 min** (CIFAR-10: 11.6 min). Instrumented `run_tta.py`
+   (live log file, progress with ms/batch + ETA + allocated/reserved memory, `--max-batches`)
+   and wrote `scripts/check_memory.py`. Diagnosis in §7 problem 13. Fix: expandable segments.
+   I had predicted CIFAR-100 would be *faster* by extrapolating from WRN timing without measuring
+   — the lesson recorded in `CLAUDE.md` §7: quick-test every new long run.
 
 ---
 
@@ -555,8 +573,34 @@ unrounded values a hair either side of .x5. *Conclusion:* data, model loading an
 the published setup; differences between methods from here on can only come from the
 adaptation rule.
 
+### Experiment E7 — TENT-continual reproduction (WP3 acceptance) ✅
+*Setup:* `configs/tent_cifar{10,100}.yaml` — Adam lr 0.001 β₁ 0.9 wd 0, 1 step, batch 200,
+seed 0, no reset. Full per-corruption rows vs CoTTA's in `CLAUDE.md` §6.
+
+| | CIFAR-10-C | CIFAR-100-C |
+|---|---|---|
+| Mean error, ours / CoTTA | 21.08 / 20.7 | **60.86 / 60.9** |
+| Clean acc. before → after, A | 94.77 → 84.64 | 78.89 → **7.66** |
+| Clean acc. after, B | 37.14 | 1.26 |
+
+*Interpretation:* CIFAR-100 matches at every corruption and **reproduces the collapse** (error
+37% → 93%; clean accuracy destroyed). CIFAR-10's first four corruptions match to 0.1, so the
+implementation is identical; the ±4-point drift later is accumulated numerical divergence over
+750 updates (to be sized with 3 seeds in WP6). Variant B collapsing far below A shows γ/β drift
+far from anything compatible with the source statistics. Even on CIFAR-10, TENT's gain nearly
+vanishes by the last corruption (jpeg 29.1% vs Source 30.3%).
+
+### Experiment E8 — GPU memory diagnosis
+VRAM free at start 6.90 of 7.96 GB. TENT CIFAR-100 step: allocated 5.30 GB; default allocator
+reserved 7.29 GB (spill → 5–15 s/batch; clean eval 10.1 min); expandable segments reserved
+5.48 GB (≈ 360 ms/batch after warm-up; clean eval 0.3 min). First-corruption values identical
+(37.18 / 74.49 / 66.18) → numerics unchanged. `check_memory.py --expandable` measured 1,838 ms
+for the same step — slower than `run_tta`'s 360 ms; cause not investigated (fewer warm-up steps
+and laptop clock state are plausible). The full 292.5-min CIFAR-100 result remains valid: the
+spill changes speed, not arithmetic.
+
 ### Proposed, NOT executed
-Everything in WP3–WP8: TENT/SAR reproduction, AACE-TTA runs, the forgetting measurements,
+Everything in WP3 step 2 onward: SAR reproduction, AACE-TTA runs, the forgetting measurements,
 the stability analysis, all ablations (batch size, ρ, η, normalized vs unnormalized, with/without
 SAR's filter, AACE target mode), EATA/CoTTA, ImageNet-C.
 
@@ -580,6 +624,8 @@ Keep this; several of these will recur.
 | 10 | Very slow downloads (clean CIFAR-100 at ~53 kB/s, 53 min for 169 MB) | Network throughput from Python on this connection | Downloaded the two 2.9 GB archives in **Chrome** instead (much faster), then MD5-verified | ✅ |
 | 11 | Zenodo links "not working" | Ambiguous; likely clicking a chat link rather than pasting into a browser. Zenodo itself was verified reachable, with only a short scheduled maintenance notice | Supplied record pages, DOI fallbacks and direct `?download=1` URLs; the browser download then succeeded | ✅ |
 | 12 | `CIFAR-100-C` had **21** files, not 20 | That mirror includes a `README.txt` | Nothing to fix — all 15 standard corruptions, the 4 held-out ones and `labels.npy` verified present | ✅ |
+| 13 | TENT on CIFAR-100-C took **292.5 min** (5–15 s/batch; even no-grad clean eval ~75× slower than Source-only) — no error raised | ResNeXt-29 backward needs 5.3 GB of activations; the default caching allocator **reserved 7.29 GB** but only **6.90 GB** of VRAM is free → the Windows NVIDIA driver's *sysmem fallback* silently moved memory to system RAM | `os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")` at the top of `run_tta.py` before `import torch` → reserved 5.48 GB, ~360 ms/batch, identical numbers. Rejected: smaller batch, fp16, micro-batching (all change the method) | ✅ |
+| 14 | `lr: 1e-3` in YAML would be a string | PyYAML (YAML 1.1) needs a dot for floats in exponent form | Write `0.001`; commented in configs | ✅ (caught before use) |
 
 **Unsuccessful/abandoned approaches worth not repeating:** relying on the Python extension's own
 `python.terminal.activateEnvironment` in Antigravity (problem 2); `python -m pip install` for
@@ -641,10 +687,13 @@ passing with outputs archived; proposal PDF and Setup Report written and supervi
 metric, seeding, Source-only method, `run_tta.py` + configs; Source-only reproduces CoTTA's
 43.5% / 46.4% (E6).
 
-**In progress:** nothing. Next is WP3 step 1, TENT (see `CLAUDE.md` §9).
+**Also completed (WP3 step 1):** TENT reproduces 20.7% / 60.9% (E7); forgetting variants A/B;
+run monitoring and quick-test flags; memory-spill bug fixed (E8, §7 #13).
 
-**Pending:** forgetting hook and per-batch logging (deferred from WP2 to the TENT step, where
-they first mean something), and WP3–WP8.
+**In progress:** nothing. Next is WP3 step 2, SAR (see `CLAUDE.md` §9).
+
+**Pending:** per-batch RQ3 logging (gradient norms, perturbation consistency — needed from SAR
+on), SAR, and WP4–WP8.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -696,9 +745,8 @@ they first mean something), and WP3–WP8.
    "core" or only of the "+filter" variant? Current plan: core = perturbation swap only;
    "+filter" = with SAR's filter. The reset behaviour must be identical in both SAR and AACE-TTA
    or the collapse comparison is confounded.
-5. **Forgetting measurement cadence.** Plan: evaluate a *copy* of the adapted model on the clean
-   test set after each corruption. Confirm the copy approach (it must not disturb the stream, and
-   BN statistics handling in the copy needs care — evaluate with `eval()` or with batch stats?).
+5. ~~Forgetting measurement cadence.~~ **Resolved in WP3:** after each corruption, on a
+   `deepcopy`, all 10,000 clean images; variant A (as deployed) reported, variant B logged.
 6. Full name / roll number / department / supervisor name for the proposal's title block.
 
 ### Ideas noted for later
@@ -725,15 +773,15 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **7** | **Analysis and ablations**: gradient norm, perturbation cosine consistency, collapse indicator over the stream; batch size {4,8,16,32,64}, ρ, η, target mode | `notebooks/`, `results/`, `docs/figures/` | WP6 | The figures that explain *why* | Plots show (or refute) H1; ablation tables complete |
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
-**WP2 status:** stream + Source-only ✅ (acceptance passed). Forgetting hook and per-batch
-logging move into WP3 step 1.
+**WP2 status:** stream + Source-only ✅. **WP3 status:** TENT ✅ (acceptance passed); SAR next.
 
 ### ⭐ Start here
-**WP3, step 1: `src/methods/tent.py`.** Port `third_party/tent/tent.py` (configure BN-only,
-entropy, Adam lr 1e-3 β 0.9 wd 0, 1 step, return the pre-update outputs) into the `Source`-style
-interface, register it in `run_tta.py`'s `build_method()`, add `configs/tent_cifar{10,100}.yaml`,
-and add the forgetting hook. Settle open question 5 (§10) with the student first. Acceptance:
-≈ 20.7% / ≈ 60.9%. Deliver as **one step**, then wait for the output.
+**WP3, step 2: SAR.** `src/methods/sam.py` + `src/methods/sar.py` after `third_party/SAR/`
+(filter `margin_e0 = 0.4·ln(C)`, SAM with `add_` and normalization, EMA 0.9, recovery reset when
+EMA < 0.2), SGD momentum 0.9, using the shared `configure_bn()`. Settle open questions 1, 2 and 4
+(§10) and the reset/optimizer-state question with the student first. Add per-batch logging of
+the perturbation-gradient norm here (RQ3 needs it for SAR and AACE-TTA alike). Quick-test with
+`--max-batches 50` before any full run. Deliver as **one step**, then wait for the output.
 
 ---
 
@@ -763,3 +811,10 @@ and need not be repeated from scratch (build on them instead):
   vs `train()` (and why BN-Stats Adapt alone recovers so much), `no_grad()`, the method-as-module
   interface, online error, mean of per-corruption errors, configs for traceability, why a
   baseline is reproduced before anything is built on it.
+- **WP3 (TENT):** one shared `configure_bn()`, the backward/step/`zero_grad` cycle and gradient
+  accumulation, `@torch.enable_grad()`, returning pre-update logits, why each baseline keeps its
+  own paper's optimizer, why the reset is removed, BN with `None` running stats uses batch stats
+  even in `eval()`, forgetting variants A/B, the YAML `1e-3` pitfall; GPU memory: activations
+  kept for backward, allocated vs reserved, Windows sysmem fallback, allocator config before
+  `import torch`, why smaller batch / fp16 / micro-batching are not acceptable fixes; how and
+  when to use `run_tta.py` (config → quick test → full run → commit config + CSV together).

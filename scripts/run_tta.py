@@ -1,22 +1,39 @@
 """
 Runs one test-time adaptation experiment, fully described by a YAML config.
 Streams the 15 corruptions back-to-back (no reset), reports the online error
-per corruption and the mean, and saves them to results/<config name>.csv.
+per corruption and the mean, measures clean accuracy (forgetting) after each
+corruption, and saves everything to results/<config name>.csv.
 
-Usage:  python scripts\\run_tta.py configs\\source_cifar10.yaml
+Everything printed is also written to logs/<config name>.log, so a long run can
+be watched from a second terminal:   Get-Content logs\\tent_cifar10.log -Wait
+
+Usage:  python scripts\\run_tta.py configs\\tent_cifar10.yaml
+        python scripts\\run_tta.py configs\\tent_cifar10.yaml --log-every 10
+        python scripts\\run_tta.py configs\\tent_cifar10.yaml --max-batches 50   (quick test, nothing saved)
 """
+import argparse
 import csv
+import math
+import os
 import sys
 import time
 from pathlib import Path
+
+# Must be set before torch is imported. The default allocator reserved 7.3 GB for TENT on
+# CIFAR-100 (6.9 GB free) and the driver spilled into system RAM: ~10x slower. Expandable
+# segments reserved 5.2 GB for the same step (scripts/check_memory.py). Numerics unchanged.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import torch
 import yaml
 from robustbench.utils import load_model
+from robustbench.data import load_cifar10, load_cifar100
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))                                   # project root, so "src" imports
-from src.datasets.cifar_c import continual_stream
+from src.datasets.cifar_c import CORRUPTIONS, N_PER_SEVERITY, continual_stream
 from src.methods.source import Source
+from src.methods.tent import Tent
+from src.utils.forgetting import bn_source_stats, clean_accuracy
 from src.utils.metrics import ErrorMeter
 from src.utils.seed import set_seed
 
@@ -24,47 +41,118 @@ from src.utils.seed import set_seed
 def build_method(cfg, model):
     if cfg["method"] == "source":
         return Source(model)
+    if cfg["method"] == "tent":
+        return Tent(model, lr=cfg["lr"], beta=cfg["beta"], weight_decay=cfg["weight_decay"])
     raise ValueError(f"unknown method {cfg['method']!r}")
 
 
-config_path = Path(sys.argv[1])
-cfg = yaml.safe_load(config_path.read_text())
-print("=" * 80)
-print(f"Config: {config_path}")
+parser = argparse.ArgumentParser(description="Run one TTA experiment from a YAML config.")
+parser.add_argument("config", type=Path, help="path to configs/<name>.yaml")
+parser.add_argument("--log-every", type=int, default=25, metavar="N",
+                    help="print a progress line every N batches (default 25; 0 = off)")
+parser.add_argument("--max-batches", type=int, default=0, metavar="N",
+                    help="stop after N batches, for a quick timing test; results are NOT saved")
+args = parser.parse_args()
+
+cfg = yaml.safe_load(args.config.read_text())
+log_path = ROOT / "logs" / f"{args.config.stem}.log"
+log_path.parent.mkdir(exist_ok=True)
+log_file = open(log_path, "w", encoding="utf-8")
+
+def log(message=""):
+    """Prints to the terminal and appends to the log file immediately."""
+    print(message, flush=True)
+    log_file.write(message + "\n")
+    log_file.flush()
+
+def gpu_memory():
+    return (f"GPU alloc {torch.cuda.memory_allocated() / 1024**3:.2f} GB, "
+            f"reserved {torch.cuda.memory_reserved() / 1024**3:.2f} GB")
+
+log("=" * 80)
+log(f"Config: {args.config}   (log: {log_path.relative_to(ROOT)})")
 for key, value in cfg.items():
-    print(f"   {key:<16}{value}")
+    log(f"   {key:<16}{value}")
 
 set_seed(cfg["seed"])
 device = "cuda"
+log(f"GPU: {torch.cuda.get_device_name(0)}   allocator: {os.environ['PYTORCH_CUDA_ALLOC_CONF']}   "
+    f"free VRAM {torch.cuda.mem_get_info()[0] / 1024**3:.2f} GB")
 model = load_model(model_name=cfg["model"], dataset=cfg["dataset"],
-                   model_dir=cfg["checkpoint_dir"], threat_model="corruptions").to(device)
+                   model_dir=cfg["checkpoint_dir"], threat_model="corruptions").to(device).eval()
+load_clean = {"cifar10": load_cifar10, "cifar100": load_cifar100}[cfg["dataset"]]
+x_clean, y_clean = load_clean(n_examples=10000, data_dir=cfg["data_dir"])
+source_stats = bn_source_stats(model)                           # saved before any method touches BN
+clean_source = clean_accuracy(model, x_clean, y_clean, cfg["batch_size"])
 method = build_method(cfg, model)
 
-print("=" * 80)
-print(f"{'corruption':<22}{'error %':>8}")
+n_total = len(CORRUPTIONS) * math.ceil(N_PER_SEVERITY / cfg["batch_size"])
+if args.max_batches:
+    n_total = min(n_total, args.max_batches)
+    log(f"QUICK TEST: stopping after {n_total} batches; results will NOT be saved")
+
+log("=" * 80)
+log(f"Clean accuracy before adaptation: {clean_source:.2f}%")
+log(f"{'corruption':<22}{'error %':>8}{'clean %':>10}{'clean, src stats %':>21}")
 meter = ErrorMeter()
+clean = {}                                                      # corruption -> (as deployed, source stats)
+t_eval = 0.0                                                    # seconds spent on clean evaluation
+
+def end_of(corruption):
+    global t_eval
+    t = time.perf_counter()
+    clean[corruption] = (clean_accuracy(model, x_clean, y_clean, cfg["batch_size"]),
+                         clean_accuracy(model, x_clean, y_clean, cfg["batch_size"], source_stats))
+    t_eval += time.perf_counter() - t
+    log(f"{corruption:<22}{meter.errors()[corruption]:>8.2f}"
+        f"{clean[corruption][0]:>10.2f}{clean[corruption][1]:>21.2f}")
+
 current = None
-t0 = time.perf_counter()
-for corruption, x, y in continual_stream(cfg["dataset"], batch_size=cfg["batch_size"],
-                                         severity=cfg["severity"], data_dir=cfg["data_dir"]):
+t0 = t_window = time.perf_counter()
+n_window = 0                                                    # batches timed since t_window
+for i, (corruption, x, y) in enumerate(continual_stream(cfg["dataset"], batch_size=cfg["batch_size"],
+                                                        severity=cfg["severity"],
+                                                        data_dir=cfg["data_dir"]), start=1):
     if current is not None and corruption != current:
-        print(f"{current:<22}{meter.errors()[current]:>8.2f}")
+        end_of(current)
+        t_window, n_window = time.perf_counter(), 0             # keep eval time out of ms/batch
     current = corruption
     logits = method(x.to(device))                               # predict (and adapt, if the method does)
-    meter.update(corruption, logits, y.to(device))
-print(f"{current:<22}{meter.errors()[current]:>8.2f}")
+    meter.update(corruption, logits, y.to(device))              # .item() inside waits for the GPU
+    n_window += 1
+    if args.log_every and (i % args.log_every == 0 or i == 1):
+        now = time.perf_counter()
+        ms = 1000 * (now - t_window) / n_window
+        elapsed = (now - t0) / 60
+        eta = elapsed / i * (n_total - i)
+        log(f"   [{i:>4}/{n_total}] {corruption:<18} {ms:6.0f} ms/batch   "
+            f"elapsed {elapsed:5.1f} min   ETA {eta:5.1f} min   {gpu_memory()}")
+        t_window, n_window = now, 0
+    if i == n_total:
+        break
+end_of(current)
 minutes = (time.perf_counter() - t0) / 60
 
-print("-" * 80)
-print(f"{'MEAN':<22}{meter.mean_error():>8.2f}")
-print(f"time: {minutes:.1f} min   peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB")
+final = clean[current]
+log("-" * 80)
+log(f"{'MEAN error':<22}{meter.mean_error():>8.2f}")
+log(f"Forgetting after the stream (clean accuracy drop): "
+    f"{clean_source - final[0]:.2f} points as deployed, {clean_source - final[1]:.2f} with source stats")
+log(f"time: {minutes:.1f} min total = {minutes - t_eval / 60:.1f} adapting + {t_eval / 60:.1f} clean evaluation")
+log(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB allocated, "
+    f"{torch.cuda.max_memory_reserved() / 1024**2:.0f} MB reserved")
 
-out = ROOT / "results" / f"{config_path.stem}.csv"
-with open(out, "w", newline="") as f:
-    writer = csv.writer(f)
-    writer.writerow(["corruption", "error"])
-    for c, e in meter.errors().items():
-        writer.writerow([c, f"{e:.2f}"])
-    writer.writerow(["mean", f"{meter.mean_error():.2f}"])
-print(f"saved: {out.relative_to(ROOT)}")
-print("=" * 80)
+if args.max_batches:
+    log("QUICK TEST finished: results NOT saved")
+else:
+    out = ROOT / "results" / f"{args.config.stem}.csv"
+    with open(out, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["corruption", "error", "clean_acc", "clean_acc_source_stats"])
+        writer.writerow(["before_adaptation", "", f"{clean_source:.2f}", f"{clean_source:.2f}"])
+        for c, e in meter.errors().items():
+            writer.writerow([c, f"{e:.2f}", f"{clean[c][0]:.2f}", f"{clean[c][1]:.2f}"])
+        writer.writerow(["mean", f"{meter.mean_error():.2f}", "", ""])
+    log(f"saved: {out.relative_to(ROOT)}")
+log("=" * 80)
+log_file.close()

@@ -1,0 +1,24 @@
+﻿==========================================================================================
+1. Corruption order
+15 distinct corruptions                         OK      
+first / last corruption                         OK      gaussian_noise ... jpeg_compression
+   RobustBench default order starts with: shot_noise  (different - never use it)
+==========================================================================================
+2. Identical to RobustBench's loader (severity 5, all 15 corruptions)
+cifar10: images and labels bit-identical        OK      15 / 15 corruptions
+cifar100: images and labels bit-identical       OK      15 / 15 corruptions
+==========================================================================================
+3. Severity slicing
+severity 5 noisier than severity 1              OK      mean neighbour difference 0.0800 -> 0.1287
+==========================================================================================
+4. Full continual stream, batch size 200
+cifar10: canonical order, each once             OK      
+cifar10: 750 batches (15 x 50)                  OK      750 batches in 2.2 s
+cifar10: batch shape / dtype / range            OK      x (200, 3, 32, 32) float32 in [0, 1]
+cifar10: labels = clean test labels             OK      
+cifar100: canonical order, each once            OK      
+cifar100: 750 batches (15 x 50)                 OK      750 batches in 2.0 s
+cifar100: batch shape / dtype / range           OK      x (200, 3, 32, 32) float32 in [0, 1]
+cifar100: labels = clean test labels            OK      
+==========================================================================================
+ALL STREAM CHECKS PASSED

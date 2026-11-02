@@ -20,17 +20,18 @@
 5. **Preserve existing implementation decisions** unless there is a strong technical reason to
    change them. Decisions marked 🔒 in §4 must not be changed without explicit discussion.
 6. **Do not rewrite working code.** The five check scripts in `scripts/` are verified working.
-7. **Never assume a discussed feature exists.** `src/` currently contains only the WP2 pieces:
-   the continual stream, the error metric, seeding and the Source-only method (§5, §9). No
-   adapting method, no loss module and no forgetting measurement exists yet.
+7. **Never assume a discussed feature exists.** `src/` currently contains the WP2 framework
+   (stream, error metric, seeding, forgetting measurement), the shared BN setup, the entropy
+   loss, and two methods: Source and TENT (§5, §9). SAR, the AACE loss, SAM and AACE-TTA do
+   **not** exist yet.
 8. **Never fabricate experimental results.** Every number in §6 and in `PROJECT_HANDOVER.md` §7
    came from a command the user actually ran and pasted back. Numbers taken from papers are
    explicitly labelled as such. If you produce a new number, it must come from a real run whose
    output the user has shown you.
 9. **Match existing conventions** (§8): module docstring, numbered print sections, a `check()`
    helper that appends to `results`, and a final `ALL ... PASSED` / `SOME CHECKS FAILED` line.
-10. **Continue from §9 "Immediate next step".** WP2's stream and Source-only baseline are built
-    and reproduce the published numbers; the next *build* task is TENT (Work Package 3).
+10. **Continue from §9 "Immediate next step".** Source-only and TENT reproduce the published
+    numbers; the next *build* task is SAR (rest of Work Package 3).
 11. **Do not ask the user questions answered in this file** (hardware, versions, paths, decisions,
     professor's approval, dataset locations).
 12. **Update this file and `PROJECT_HANDOVER.md`** whenever an architectural decision, experiment,
@@ -57,7 +58,7 @@
 | **Type** | Bachelor Thesis Project (BTP), single student |
 | **Student** | Vivek (first name only given; full name/roll/department **not supplied** — title block of the proposal PDF still says only "Vivek") |
 | **Domain** | Deep learning · Test-Time Adaptation (TTA) · out-of-distribution robustness · sharpness-aware optimization |
-| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only reproduces the published numbers** (§6). TENT (WP3) not started. |
+| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only and TENT reproduce the published numbers**, including TENT's CIFAR-100-C collapse (§6). SAR not started. |
 | **Project root** | `C:\E drive\Anti Gravity\BTP\aace-tta` (Windows; **path contains spaces — always quote it**) |
 | **Git** | Local repository, branch `main`. No remote configured. |
 
@@ -195,7 +196,7 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 ├── checkpoints/                                                      [gitignored]
 │   ├── cifar10/corruptions/Standard.pt                      292 MB
 │   └── cifar100/corruptions/Hendrycks2020AugMix_ResNeXt.pt   27.7 MB
-├── configs/                   source_cifar10.yaml, source_cifar100.yaml (one config per run)
+├── configs/                   source_cifar{10,100}.yaml, tent_cifar{10,100}.yaml (one config per run)
 ├── data/                                                             [gitignored]
 │   ├── cifar-10-batches-py/   clean CIFAR-10 (10,000 test images)
 │   ├── cifar-100-python/      clean CIFAR-100 (10,000 test images)
@@ -204,19 +205,22 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 ├── docs/
 │   ├── .gitkeep
 │   ├── figures/cifar10c_samples_severity5.png    16-panel corruption figure
-│   └── verification/1_gpu.txt … 6_stream.txt     saved check outputs
-├── logs/                      EMPTY                                  [gitignored]
+│   └── verification/1_gpu.txt … 7_memory.txt     saved check outputs
+├── logs/                      <config>.log written live by run_tta.py  [gitignored]
 ├── notebooks/                 EMPTY (.gitkeep)
-├── results/                   source_cifar10.csv, source_cifar100.csv (per-corruption + mean error)
+├── results/                   source_cifar{10,100}.csv (error only), tent_cifar{10,100}.csv (error + 2 clean-accuracy columns)
 ├── scripts/                   check/download scripts + run_tta.py — see §5.1
 ├── src/
 │   ├── __init__.py
 │   ├── datasets/cifar_c.py    ✅ continual stream: CORRUPTIONS, load_corruption(), continual_stream()
-│   ├── losses/__init__.py     → entropy + AACE               (WP4, NOT WRITTEN)
+│   ├── losses/entropy.py      ✅ entropy(logits)   (aace.py: WP4, NOT WRITTEN)
 │   ├── methods/source.py      ✅ Source(model): eval() + no_grad(); defines the method interface
-│   ├── methods/               → tent/sar/aace_tta/sam        (WP3-5, NOT WRITTEN)
+│   ├── methods/bn.py          ✅ configure_bn(model): TENT's BN-only recipe, shared by all methods
+│   ├── methods/tent.py        ✅ Tent(model, lr, beta, weight_decay): Adam, 1 step, no reset
+│   ├── methods/               → sar/sam/aace_tta             (WP3-5, NOT WRITTEN)
 │   ├── utils/metrics.py       ✅ ErrorMeter: online error per corruption + mean
-│   └── utils/seed.py          ✅ set_seed()  (no logging module yet)
+│   ├── utils/forgetting.py    ✅ bn_source_stats(), clean_accuracy() on a deepcopy (variants A and B)
+│   └── utils/seed.py          ✅ set_seed()
 ├── third_party/               reference code, READ-ONLY              [gitignored]
 │   ├── AACE/    18 files, NO LICENSE  — T-Ratchatorn/AACE
 │   ├── tent/    11 files, MIT         — DequanWang/tent
@@ -237,7 +241,8 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 | `check_models.py` | Loads both RobustBench models from `checkpoints/`, clean accuracy in mini-batches of 200, peak memory | ✅ passes |
 | `check_end_to_end.py` | 6 sections: gradient behaviour, source accuracy under corruption, BN-only setup, one AACE-TTA update, 5-batch stream, TENT-vs-AACE timing | ✅ passes |
 | `check_stream.py` | Verifies `src/datasets/cifar_c.py`: order, **bit-identical to RobustBench's loader** (15/15, both datasets), severity slicing, 750-batch structure, labels | ✅ passes |
-| `run_tta.py` | **Experiment entry point.** `python scripts\run_tta.py configs\<name>.yaml` → per-corruption + mean online error, saved to `results/<name>.csv`. `build_method()` maps `cfg["method"]` to a class | ✅ works (Source) |
+| `run_tta.py` | **Experiment entry point.** `python scripts\run_tta.py configs\<name>.yaml [--log-every N] [--max-batches N]` → per-corruption online error, clean accuracy after each corruption (forgetting A and B), mean, saved to `results/<name>.csv`; live log in `logs/<name>.log` (`Get-Content logs\<name>.log -Wait`). `--max-batches` = quick timing test, saves nothing. Sets `expandable_segments` before importing torch. `build_method()` maps `cfg["method"]` to a class | ✅ works (Source, TENT) |
+| `check_memory.py` | VRAM free at start; 6 TENT steps on each model: ms/step, peak allocated/reserved, fits-in-VRAM check. `--expandable` flag | ✅ passes with `--expandable` |
 | `download_clean_cifar.py` | torchvision download of clean CIFAR-10/100 | ✅ ran |
 | `download_corruptions.py` | Resumable downloader for the two `.tar` archives | ⚠️ **written and committed but never used** — archives were downloaded via Chrome instead |
 
@@ -308,8 +313,41 @@ Ours, CIFAR-10-C: 72.32 65.72 72.92 46.95 54.32 34.75 42.02 25.09 41.32 26.00 9.
 Ours, CIFAR-100-C: 72.98 67.99 39.37 29.33 54.12 30.80 28.76 39.47 45.80 50.28 29.51 55.05 37.21 74.69 41.22.
 (Published per-corruption rows checked against the CoTTA paper on 2026-11-02.)
 
-**Derived estimate (not measured):** a full CIFAR-10-C continual run = 15 × 10,000 / 200 = **750
-batches** ≈ **30 min** for AACE-TTA, ≈ 15 min for TENT. WP6 ≈ 30 runs ≈ 10–15 GPU-hours.
+### ✅ TENT, continual stream (results/tent_cifar*.csv) — WP3 TENT acceptance PASSED
+
+Adam lr 0.001, β₁ 0.9, wd 0, 1 step, batch 200, no reset, seed 0.
+
+| | CIFAR-10-C | CIFAR-100-C |
+|---|---|---|
+| **Mean error (ours)** | **21.08%** | **60.86%** |
+| Published TENT-continual (CoTTA) | 20.7% | 60.9% |
+| Clean accuracy before → after stream, **A (as deployed, RQ2 number)** | 94.77% → 84.64% (**−10.13**) | 78.89% → 7.66% (**−71.23**) |
+| Clean accuracy after stream, B (source BN stats restored, diagnostic) | 37.14% | 1.26% |
+
+Ours, C10: 24.78 20.52 28.64 14.47 31.81 16.97 15.62 20.53 19.94 18.31 12.04 17.44 24.67 21.31 29.12.
+CoTTA, C10: 24.8 20.6 28.6 14.4 31.1 16.5 14.1 19.1 18.6 18.6 12.2 20.3 25.7 20.8 24.9 — first four
+match to 0.1, later drift ±4 (accumulated numerical differences over 750 updates; seed spread to
+be quantified in WP6).
+Ours, C100: 37.18 35.71 41.76 37.53 50.60 47.63 47.61 57.57 63.32 70.62 71.15 81.74 87.30 90.20 92.94.
+CoTTA, C100: 37.2 35.8 41.7 37.9 51.2 48.3 48.5 58.4 63.7 71.1 70.4 82.3 88.0 88.5 90.4. **The
+collapse is reproduced**: error rises 37% → 93%, worse than Source (46.4%).
+Clean accuracy at 10,000 images (first full-set measurement): C10 94.77%, C100 78.89%.
+
+### GPU memory and speed (`check_memory.py`, `run_tta.py --max-batches 50`)
+
+| | Default allocator | `expandable_segments:True` |
+|---|---|---|
+| VRAM free at start (8 GB card) | 6.90 GB | 6.90 GB |
+| TENT C100 step: peak allocated / reserved | 5.30 / **7.29 GB** ❌ spills to system RAM | 5.30 / **5.48 GB** ✅ |
+| TENT C100 ms/batch (run_tta) | 5,000–15,000 | **~360** (after warm-up) |
+| Clean eval, 2 × 10,000 images | 10.1 min | 0.3 min |
+| Full TENT C100 run | **292.5 min** (numbers still valid) | not yet measured |
+| TENT C10 full run (default allocator, 3.8 GB, fits) | 11.6 min | — |
+
+Numerics identical: first-corruption C100 values 37.18 / 74.49 / 66.18 under both allocators.
+
+**Derived estimate (not measured):** a full continual run = 15 × 10,000 / 200 = **750 batches**.
+AACE-TTA ≈ 2× TENT's adaptation time. Always measure with `--max-batches 50` first.
 
 ### 📌 Published acceptance targets — **verified from the CoTTA paper, 2026-11-02**
 
@@ -386,6 +424,14 @@ x, y = load_cifar10c(n_examples=1000, severity=5, data_dir="data",
 **Always evaluate in mini-batches of ≤ 200.** Passing 2,000 images at once triggered a
 6.6 GB cuDNN workspace request and a CUDA OOM warning on the 8 GB card.
 
+**Windows silently spills GPU memory into system RAM** (NVIDIA "sysmem fallback") instead of
+raising out-of-memory — a run just becomes 10–50× slower. Only ~6.9 GB of the 8 GB is free.
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` (set at the top of `run_tta.py`, before
+`import torch`) keeps reserved ≈ allocated. Watch "reserved" in the progress lines; anything near
+6.9 GB means trouble. Before every new long run: `--max-batches 50` quick test.
+
+**PyYAML reads `1e-3` as a string.** Write `0.001` in configs.
+
 ---
 
 ## 8. Coding conventions in this project
@@ -425,23 +471,33 @@ scripts whose outputs are archived in `docs/verification/`. Proposal and Setup R
 
 **WP2 core** (taught and verified with the user, one step at a time):
 - Step 1 — `src/datasets/cifar_c.py` + `scripts/check_stream.py`: all checks passed
-  (`docs/verification/6_stream.txt`), committed.
+  (`docs/verification/6_stream.txt`, archived together with the TENT commit).
 - Step 2 — `src/utils/{metrics,seed}.py`, `src/methods/source.py`, `configs/source_cifar{10,100}.yaml`,
   `scripts/run_tta.py`: Source-only gives **43.52% / 46.44%** vs published 43.5% / 46.4% (§6).
 
-### Not started ⬜
-Forgetting measurement (clean-set check), per-batch logging, TENT, SAR, AACE loss module,
-AACE-TTA, every adapting experiment.
+**WP3 step 1 — TENT:** `src/methods/{bn,tent}.py`, `src/losses/entropy.py`,
+`src/utils/forgetting.py`, `configs/tent_cifar{10,100}.yaml`; `run_tta.py` gained forgetting,
+live log, progress/ETA, `--max-batches`, expandable segments; `scripts/check_memory.py`.
+TENT gives **21.08% / 60.86%** vs 20.7% / 60.9% (§6).
 
-### ⭐ Immediate next step — Work Package 3, step 1: TENT
+**Decision (user, WP3):** forgetting is logged in two variants after every corruption —
+**A "as deployed"** (adapted model, BN uses the clean batch's statistics; matches EATA's
+definition) is **the RQ2 number**; **B** (learned γ/β with source running stats restored) is a
+diagnostic of parameter drift. Reference = clean accuracy before adaptation on all 10,000 images.
+
+### Not started ⬜
+Per-batch logging of RQ3 metrics (gradient norms, perturbation cosine), SAR, SAM wrapper,
+AACE loss module, AACE-TTA, every comparison experiment.
+
+### ⭐ Immediate next step — Work Package 3, step 2: SAR
 
 | | |
 |---|---|
-| **What** | `src/methods/tent.py` (BN-only configure, entropy loss, Adam lr 1e-3, 1 step, predictions from *before* the update), registered in `build_method()`, plus `configs/tent_cifar10.yaml` / `tent_cifar100.yaml`. Add the forgetting hook to `run_tta.py` at the same time (it first becomes meaningful here). |
-| **Acceptance test** | TENT-continual mean error ≈ **20.7%** (CIFAR-10-C) and ≈ **60.9%** (CIFAR-100-C) (§6). |
-| **Open decision to settle with the user first** | How the forgetting check evaluates the copy: after TENT's setup BN `running_mean/var` are `None`, so the copy in `eval()` still uses batch statistics (handover §10, Q5). |
+| **What** | `src/methods/sam.py` (perturb / restore, normalized, `add_` for SAR) and `src/methods/sar.py` (reliable-sample filter with `margin_e0 = 0.4·ln(C)`, SAM step on entropy, EMA + model-recovery reset), SGD momentum 0.9, registered in `build_method()`, configs for both datasets. |
+| **Decide with the user first** | (1) BN-layer rule: SAR skips `layer4`/`blocks.9-11`, which do not exist in WRN-28-10 / ResNeXt-29 — adapt all BN layers (same as TENT) or exclude the last stage? Must be identical for SAR and AACE-TTA. (2) SAR's lr for CIFAR (its paper is ImageNet-only, batch 64). (3) Whether a reset restores the optimizer state too. |
+| **Acceptance** | No published CIFAR-C continual SAR number in CoTTA; sanity = finite, ≤ TENT on CIFAR-100-C, no collapse. Look for a published CIFAR continual SAR figure before running. |
 
-Then the rest of WP3 (SAR) → WP4 (AACE loss + tests) → WP5 (AACE-TTA) → WP6 (experiments) →
+Then WP4 (AACE loss + tests) → WP4 (AACE loss + tests) → WP5 (AACE-TTA) → WP6 (experiments) →
 WP7 (analysis/ablations) → WP8 (extensions + thesis). Full detail in `PROJECT_HANDOVER.md` §14.
 
 ---

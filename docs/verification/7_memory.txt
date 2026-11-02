@@ -1,0 +1,16 @@
+﻿================================================================================
+1. VRAM before any model is loaded
+   total 7.96 GB, free 6.90 GB (1.06 GB used by other programs + this CUDA context)
+   allocator: expandable_segments:True
+================================================================================
+2. TENT steps on Standard (cifar10), batch 200
+   step time 1559 ms (warm-up step 1679 ms)
+   peak allocated 3.70 GB, peak reserved 3.72 GB, free VRAM now 3.14 GB
+cifar10: reserved memory fits in free VRAM      OK      3.72 GB needed, 6.90 GB free at start
+================================================================================
+3. TENT steps on Hendrycks2020AugMix_ResNeXt (cifar100), batch 200
+   step time 1836 ms (warm-up step 1862 ms)
+   peak allocated 5.17 GB, peak reserved 5.24 GB, free VRAM now 1.46 GB
+cifar100: reserved memory fits in free VRAM     OK      5.24 GB needed, 6.90 GB free at start
+================================================================================
+ALL MEMORY CHECKS PASSED
