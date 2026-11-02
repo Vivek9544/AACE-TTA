@@ -404,6 +404,20 @@ only some scripts, `docs/.gitkeep` not listed) — all corrected in `CLAUDE.md`.
    I had predicted CIFAR-100 would be *faster* by extrapolating from WRN timing without measuring
    — the lesson recorded in `CLAUDE.md` §7: quick-test every new long run.
 
+### Phase H — WP3 step 2: SAR
+1. Decisions settled with the student (open questions 1, 2 and the reset): all BN layers;
+   lr 0.00025 literal; e_m scaled by ln C/ln 1000 (by analogy with E₀); reset restores model and
+   optimizer, EMA cleared.
+2. `src/methods/sam.py` — perturb/restore helper with a `sign` switch so SAR (+1) and AACE-TTA (−1)
+   share one SAM implementation. `src/methods/sar.py` — exposes `.stats` (‖g‖, reliable counts,
+   loss, EMA, reset) and `.derived` (E₀, e_m); `run_tta.py` writes `results/<name>_batches.csv`.
+3. Published reference found: PSMT (Tian & Lyu, ACCV 2024) reports SAR continual 20.3% / 31.9%
+   with the same models (settings not stated). CoTTA has no SAR row.
+4. Toy CPU cross-check vs `third_party/SAR` (1,000 classes so constants coincide): identical
+   parameters in every path. First attempt was vacuous (no sample passed the filter) — caught and
+   redone with sharpened logits.
+5. Results (E9): 20.12% / 32.37%, no collapse, forgetting < 1 point, 3 false-alarm resets.
+
 ---
 
 ## 5. Script-by-script reference
@@ -599,8 +613,20 @@ for the same step — slower than `run_tta`'s 360 ms; cause not investigated (fe
 and laptop clock state are plausible). The full 292.5-min CIFAR-100 result remains valid: the
 spill changes speed, not arithmetic.
 
+### Experiment E9 — SAR continual (WP3 sanity) ✅
+Configs `sar_cifar{10,100}.yaml`. Mean error **20.12% / 32.37%** vs PSMT's 20.3% / 31.9%;
+CIFAR-10 per-corruption all within 0.7 of PSMT. Clean accuracy (A) drops only 0.77 / 0.23 points
+(TENT: 10.13 / 71.23). CIFAR-100 error stays in 24–41% — **SAR does not collapse where TENT does**.
+CIFAR-10 had 3 consecutive resets at batches 520–522 (`brightness`): false alarms on an easy,
+confidently-predicted corruption; with the literal ImageNet e_m = 0.2 there would likely have been
+many more. The per-batch ‖g‖ series (`results/sar_cifar*_batches.csv`) is the RQ3 baseline curve
+AACE-TTA's will be compared with.
+*Caveat for the thesis:* TENT (Adam 0.001) vs SAR (SGD 0.00025) differ in step size as well as in
+SAM, so their gap is not attributable to SAM alone; a "TENT with SAR's optimizer" control is a
+candidate WP7 ablation. AACE-TTA vs SAR has no such confound.
+
 ### Proposed, NOT executed
-Everything in WP3 step 2 onward: SAR reproduction, AACE-TTA runs, the forgetting measurements,
+Everything in WP4 onward: AACE loss module, AACE-TTA runs, the forgetting measurements,
 the stability analysis, all ablations (batch size, ρ, η, normalized vs unnormalized, with/without
 SAR's filter, AACE target mode), EATA/CoTTA, ImageNet-C.
 
@@ -690,10 +716,12 @@ metric, seeding, Source-only method, `run_tta.py` + configs; Source-only reprodu
 **Also completed (WP3 step 1):** TENT reproduces 20.7% / 60.9% (E7); forgetting variants A/B;
 run monitoring and quick-test flags; memory-spill bug fixed (E8, §7 #13).
 
-**In progress:** nothing. Next is WP3 step 2, SAR (see `CLAUDE.md` §9).
+**Also completed (WP3 step 2):** SAR matches PSMT's published row (E9); per-batch statistics
+logging; WP3 complete.
 
-**Pending:** per-batch RQ3 logging (gradient norms, perturbation consistency — needed from SAR
-on), SAR, and WP4–WP8.
+**In progress:** nothing. Next is WP4, the AACE loss module (see `CLAUDE.md` §9).
+
+**Pending:** perturbation-direction consistency metric (RQ3), WP4–WP8.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -773,15 +801,15 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **7** | **Analysis and ablations**: gradient norm, perturbation cosine consistency, collapse indicator over the stream; batch size {4,8,16,32,64}, ρ, η, target mode | `notebooks/`, `results/`, `docs/figures/` | WP6 | The figures that explain *why* | Plots show (or refute) H1; ablation tables complete |
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
-**WP2 status:** stream + Source-only ✅. **WP3 status:** TENT ✅ (acceptance passed); SAR next.
+**WP2 status:** stream + Source-only ✅. **WP3 status:** TENT ✅, SAR ✅ — complete.
 
 ### ⭐ Start here
-**WP3, step 2: SAR.** `src/methods/sam.py` + `src/methods/sar.py` after `third_party/SAR/`
-(filter `margin_e0 = 0.4·ln(C)`, SAM with `add_` and normalization, EMA 0.9, recovery reset when
-EMA < 0.2), SGD momentum 0.9, using the shared `configure_bn()`. Settle open questions 1, 2 and 4
-(§10) and the reset/optimizer-state question with the student first. Add per-batch logging of
-the perturbation-gradient norm here (RQ3 needs it for SAR and AACE-TTA alike). Quick-test with
-`--max-batches 50` before any full run. Deliver as **one step**, then wait for the output.
+**WP4: `src/losses/aace.py` + `scripts/check_aace_loss.py`.** Implement AACE from the formula
+(adaptive mode, th = 0, target built under `no_grad`, per-sample KL), check values and gradients
+against `third_party/AACE/adversarial_cross_entropy.py` with `torch.allclose` (reading the
+reference from a *check script* is fine; `src/` must not import it), and re-test the
+growing-gradient property. Then WP5 builds `aace_tta.py` on `SAM(sign=-1)`. Open question 4
+(does AACE-TTA core include SAR's filter and reset?) must be settled before WP5.
 
 ---
 
@@ -818,3 +846,8 @@ and need not be repeated from scratch (build on them instead):
   kept for backward, allocated vs reserved, Windows sysmem fallback, allocator config before
   `import torch`, why smaller batch / fp16 / micro-batching are not acceptable fixes; how and
   when to use `run_tta.py` (config → quick test → full run → commit config + CSV together).
+- **WP3 (SAR):** SAM's five steps and the `sign` switch, reliable-sample filtering, the EMA and
+  model recovery, why ImageNet entropy constants must be rescaled to ln C, false-alarm resets,
+  cross-checking a port against the reference on a toy model (and making sure the test is not
+  vacuous), the step-size confound between TENT and SAR; why "use all the memory" does not make
+  a fixed computation faster and how exceeding free VRAM makes it far slower.

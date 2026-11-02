@@ -31,11 +31,14 @@ from robustbench.data import load_cifar10, load_cifar100
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))                                   # project root, so "src" imports
 from src.datasets.cifar_c import CORRUPTIONS, N_PER_SEVERITY, continual_stream
+from src.methods.sar import SAR
 from src.methods.source import Source
 from src.methods.tent import Tent
 from src.utils.forgetting import bn_source_stats, clean_accuracy
 from src.utils.metrics import ErrorMeter
 from src.utils.seed import set_seed
+
+NUM_CLASSES = {"cifar10": 10, "cifar100": 100}
 
 
 def build_method(cfg, model):
@@ -43,6 +46,9 @@ def build_method(cfg, model):
         return Source(model)
     if cfg["method"] == "tent":
         return Tent(model, lr=cfg["lr"], beta=cfg["beta"], weight_decay=cfg["weight_decay"])
+    if cfg["method"] == "sar":
+        return SAR(model, NUM_CLASSES[cfg["dataset"]], lr=cfg["lr"], momentum=cfg["momentum"],
+                   rho=cfg["rho"], margin_factor=cfg["margin_factor"], reset_em=cfg["reset_em"])
     raise ValueError(f"unknown method {cfg['method']!r}")
 
 
@@ -85,6 +91,8 @@ x_clean, y_clean = load_clean(n_examples=10000, data_dir=cfg["data_dir"])
 source_stats = bn_source_stats(model)                           # saved before any method touches BN
 clean_source = clean_accuracy(model, x_clean, y_clean, cfg["batch_size"])
 method = build_method(cfg, model)
+for key, value in getattr(method, "derived", {}).items():       # values the method computes from the config
+    log(f"   {key:<22}{value:.4f}")
 
 n_total = len(CORRUPTIONS) * math.ceil(N_PER_SEVERITY / cfg["batch_size"])
 if args.max_batches:
@@ -107,6 +115,8 @@ def end_of(corruption):
     log(f"{corruption:<22}{meter.errors()[corruption]:>8.2f}"
         f"{clean[corruption][0]:>10.2f}{clean[corruption][1]:>21.2f}")
 
+batch_rows = []                                                 # per-batch log: error + method stats (RQ3)
+resets = []                                                     # batch numbers where the method reset itself
 current = None
 t0 = t_window = time.perf_counter()
 n_window = 0                                                    # batches timed since t_window
@@ -118,7 +128,14 @@ for i, (corruption, x, y) in enumerate(continual_stream(cfg["dataset"], batch_si
         t_window, n_window = time.perf_counter(), 0             # keep eval time out of ms/batch
     current = corruption
     logits = method(x.to(device))                               # predict (and adapt, if the method does)
-    meter.update(corruption, logits, y.to(device))              # .item() inside waits for the GPU
+    y = y.to(device)
+    meter.update(corruption, logits, y)                         # .item() inside waits for the GPU
+    stats = getattr(method, "stats", {})
+    batch_rows.append({"batch": i, "corruption": corruption,
+                       "error": 100 * (logits.argmax(1) != y).float().mean().item(), **stats})
+    if stats.get("reset"):
+        resets.append(i)
+        log(f"   reset at batch {i} ({corruption}): EMA of entropy {stats['ema']:.4f} < threshold")
     n_window += 1
     if args.log_every and (i % args.log_every == 0 or i == 1):
         now = time.perf_counter()
@@ -138,6 +155,10 @@ log("-" * 80)
 log(f"{'MEAN error':<22}{meter.mean_error():>8.2f}")
 log(f"Forgetting after the stream (clean accuracy drop): "
     f"{clean_source - final[0]:.2f} points as deployed, {clean_source - final[1]:.2f} with source stats")
+if resets:
+    log(f"Model resets: {len(resets)}  (first at batch {resets[0]}, last at batch {resets[-1]})")
+elif "reset" in batch_rows[0]:
+    log("Model resets: 0")
 log(f"time: {minutes:.1f} min total = {minutes - t_eval / 60:.1f} adapting + {t_eval / 60:.1f} clean evaluation")
 log(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB allocated, "
     f"{torch.cuda.max_memory_reserved() / 1024**2:.0f} MB reserved")
@@ -153,6 +174,11 @@ else:
         for c, e in meter.errors().items():
             writer.writerow([c, f"{e:.2f}", f"{clean[c][0]:.2f}", f"{clean[c][1]:.2f}"])
         writer.writerow(["mean", f"{meter.mean_error():.2f}", "", ""])
-    log(f"saved: {out.relative_to(ROOT)}")
+    out_batches = ROOT / "results" / f"{args.config.stem}_batches.csv"
+    with open(out_batches, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(batch_rows[0]))
+        writer.writeheader()
+        writer.writerows(batch_rows)
+    log(f"saved: {out.relative_to(ROOT)}, {out_batches.relative_to(ROOT)}")
 log("=" * 80)
 log_file.close()
