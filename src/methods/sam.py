@@ -11,6 +11,10 @@ One SAM update:
 
 sign = +1 ascends loss_1 (SAR: p.add_, third_party/SAR/sam.py);
 sign = -1 descends loss_1 (AACE: p.sub_, third_party/AACE/sam.py).
+
+perturb() also records `cosine`: the cosine similarity between this step's
+perturbation direction and the previous step's (RQ3: direction consistency;
+NaN on the first step or when a gradient is zero).
 """
 import torch
 
@@ -21,11 +25,18 @@ class SAM:
         self.params = list(params)
         self.rho, self.sign, self.normalize = rho, sign, normalize
         self.saved = None
+        self.previous = None                       # previous flattened gradient, for the cosine
+        self.cosine = float("nan")
 
     @torch.no_grad()
     def perturb(self):
         """Moves every parameter by eps using its current .grad; returns ||g||."""
         grad_norm = torch.norm(torch.stack([p.grad.norm() for p in self.params if p.grad is not None]))
+        flat = torch.cat([p.grad.flatten() for p in self.params if p.grad is not None])
+        self.cosine = float("nan")
+        if self.previous is not None and grad_norm > 0 and self.previous.norm() > 0:
+            self.cosine = torch.nn.functional.cosine_similarity(flat, self.previous, dim=0).item()
+        self.previous = flat
         scale = self.rho / (grad_norm + 1e-12) if self.normalize else self.rho
         self.saved = [p.detach().clone() for p in self.params]
         for p in self.params:

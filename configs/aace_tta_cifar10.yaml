@@ -1,0 +1,18 @@
+# AACE-TTA (core), CIFAR-10-C, continual protocol. Identical to sar_cifar10.yaml except the
+# method: the SAM perturbation comes from AACE on the pseudo-labels of the reliable samples
+# (descended), instead of from the entropy (ascended). Filter and model recovery kept.
+method: aace_tta
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+lr: 0.00025
+momentum: 0.9
+rho: 0.05
+margin_factor: 0.4       # reliable-sample margin E_0 = 0.4 * ln C
+reset_em: 0.2            # SAR's ImageNet value; rescaled in sar.py to 0.2 * ln C / ln 1000
+filter: true             # SAR's reliable-sample filter (false only for the WP7 ablation)
+reset: true              # SAR's model recovery (false only for the WP7 ablation)
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

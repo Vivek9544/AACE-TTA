@@ -1,0 +1,17 @@
+# AACE-TTA (core), CIFAR-100-C, continual protocol. Identical to sar_cifar100.yaml except the
+# method (see aace_tta_cifar10.yaml).
+method: aace_tta
+dataset: cifar100
+model: Hendrycks2020AugMix_ResNeXt
+severity: 5
+batch_size: 200
+lr: 0.00025
+momentum: 0.9
+rho: 0.05
+margin_factor: 0.4       # reliable-sample margin E_0 = 0.4 * ln C
+reset_em: 0.2            # SAR's ImageNet value; rescaled in sar.py to 0.2 * ln C / ln 1000
+filter: true             # SAR's reliable-sample filter (false only for the WP7 ablation)
+reset: true              # SAR's model recovery (false only for the WP7 ablation)
+seed: 0
+data_dir: data
+checkpoint_dir: checkpoints

@@ -423,6 +423,22 @@ only some scripts, `docs/.gitkeep` not listed) — all corrected in `CLAUDE.md`.
 read only by `scripts/check_aace_loss.py`). Only threshold 0 is implemented: with th > 0 the
 reference's target sums to 1 + pp_adv, a quirk not worth replicating. Result (E10): exact match.
 
+### Phase J — WP5: AACE-TTA
+1. Open question 4 settled with the student: the core keeps SAR's filter and recovery reset
+   (switchable for a WP7 ablation); AACE is computed on the reliable samples only. Rationale:
+   AACE-TTA vs SAR must differ in exactly one thing.
+2. Implementation by inheritance: `SAR.perturbation_loss()` hook + `sam_sign` class attribute;
+   `AACETTA(SAR)` overrides only those two. `SAM` gained the consecutive-direction cosine.
+3. Toy cross-checks (scratch script, not committed): refactored SAR identical (0.0) to
+   `third_party/SAR` in all paths; AACE-TTA with filter/reset off ≤ 3e-11 from the WP1 longhand
+   step; both perturbations move to a worse point (p(ŷ) down, entropy up); empty filter finite.
+4. Quick tests and full runs (E11). The student initially pasted the CIFAR-100 *quick test* in
+   place of the full run (the two commands differ only in `--max-batches`); caught by checking
+   `results/` on disk.
+5. **Finding: the pipeline is fully deterministic** — two CIFAR-10 runs identical to every
+   decimal; `seed` changes nothing because no step uses randomness. WP6's "3 seeds" needs a real
+   source of variation first.
+
 ---
 
 ## 5. Script-by-script reference
@@ -638,8 +654,22 @@ exactly (0.100 → 0.9996) while cross-entropy falls 0.900 → 0.0004 and entrop
 p_ŷ ≈ 0.45–0.86) then falls to 0.0041. Full table in `CLAUDE.md` §6. Saturated logits: reference
 NaN, ours 0.0. *Still synthetic and w.r.t. logits* — the real-stream test of the premise is RQ3.
 
+### Experiment E11 — AACE-TTA vs SAR, first results (WP5) 🔬
+Configs `aace_tta_cifar{10,100}.yaml` (identical to SAR's except `method`). Mean error
+**20.08 vs 20.12 (C10)** and **32.18 vs 32.37 (C100)**; AACE-TTA lower on 11/15 (C10, 3 ties,
+1 worse by 0.02) and **15/15 (C100)** corruptions; C100 batch-level 306 better / 163 worse /
+281 equal. Forgetting (A) 0.77 vs 0.77 (C10), 0.39 vs 0.23 (C100 — AACE slightly worse). Resets
+1 vs 3 (C10). Same cost as SAR. Full tables in `CLAUDE.md` §6.
+*Mechanism:* AACE's perturbation-gradient norm is 6–9× (C10) / 2.5–3.8× (C100) SAR's, largest on
+the most confident corruptions; on C100 SAR's ‖g‖ declines 28% over the stream vs 11% for AACE
+(partial support for H1); on C10 neither declines with position. AACE's consecutive-direction
+cosine is low (0.08–0.36).
+*Interpretation:* with a **normalized** perturbation the magnitude advantage cannot act — only
+the direction changes — consistent with the small gains. Single deterministic runs: no
+significance claim possible yet.
+
 ### Proposed, NOT executed
-Everything in WP5 onward: AACE-TTA runs, the forgetting measurements,
+Everything in WP6 onward: AACE-TTA runs, the forgetting measurements,
 the stability analysis, all ablations (batch size, ρ, η, normalized vs unnormalized, with/without
 SAR's filter, AACE target mode), EATA/CoTTA, ImageNet-C.
 
@@ -734,9 +764,12 @@ logging; WP3 complete.
 
 **Also completed (WP4):** AACE loss module, exact match to the reference (E10).
 
-**In progress:** nothing. Next is WP5, AACE-TTA (see `CLAUDE.md` §9).
+**Also completed (WP5):** AACE-TTA implemented, cross-checked, first full runs (E11).
 
-**Pending:** perturbation-direction consistency metric (RQ3), run queue, WP5–WP8.
+**In progress:** nothing. Next: three WP6 decisions (`CLAUDE.md` §9) — randomness source,
+normalized vs unnormalized perturbation, run queue.
+
+**Pending:** SAR rerun with the cosine statistic, WP6–WP8.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -816,14 +849,14 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **7** | **Analysis and ablations**: gradient norm, perturbation cosine consistency, collapse indicator over the stream; batch size {4,8,16,32,64}, ρ, η, target mode | `notebooks/`, `results/`, `docs/figures/` | WP6 | The figures that explain *why* | Plots show (or refute) H1; ablation tables complete |
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
-**WP2:** ✅. **WP3:** TENT ✅, SAR ✅. **WP4:** AACE loss ✅.
+**WP2:** ✅. **WP3:** TENT ✅, SAR ✅. **WP4:** AACE loss ✅. **WP5:** AACE-TTA ✅ (first results).
 
 ### ⭐ Start here
-**WP5: `src/methods/aace_tta.py`** on `SAM(sign=-1)` + `aace()` + shared `configure_bn()`, same
-optimizer/lr/ρ as SAR. **First settle open question 4 with the student** (does the core keep SAR's
-filter and recovery reset; are pseudo-labels taken on all or only reliable samples), then add the
-perturbation-cosine statistic, configs, a one-step cross-check against `check_end_to_end.py`'s
-`aace_tta_step()`, and `--max-batches 50` quick tests before full runs.
+**Prepare WP6.** Settle with the student: (1) the source of run-to-run randomness (the pipeline
+is deterministic; shuffle within corruptions vs vary corruption order); (2) whether the main
+table includes the unnormalized perturbation (`normalize:` config key; ρ chosen on the held-out
+corruptions); then build (3) the run queue. Rerun SAR so its cosine is logged. Do not report the
+E11 differences as significant before multi-run results exist.
 
 ---
 
@@ -865,3 +898,9 @@ and need not be repeated from scratch (build on them instead):
   cross-checking a port against the reference on a toy model (and making sure the test is not
   vacuous), the step-size confound between TENT and SAR; why "use all the memory" does not make
   a fixed computation faster and how exceeding free VRAM makes it far slower.
+- **WP4–5 (AACE, AACE-TTA):** the adversarial target and why it is built under `no_grad`,
+  gradient = p − t, the entropy gradient's zero at the uniform prediction, testing against a
+  reference without copying unlicensed code, inheritance to guarantee "only one thing differs",
+  checking the SAM sign by measuring p(ŷ) at θ+ε, why a normalized perturbation hides a
+  gradient-magnitude advantage, determinism vs seeds, why batches in a continual stream are not
+  independent samples, and how to tell a quick-test output from a full run.

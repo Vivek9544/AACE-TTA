@@ -31,6 +31,7 @@ from robustbench.data import load_cifar10, load_cifar100
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))                                   # project root, so "src" imports
 from src.datasets.cifar_c import CORRUPTIONS, N_PER_SEVERITY, continual_stream
+from src.methods.aace_tta import AACETTA
 from src.methods.sar import SAR
 from src.methods.source import Source
 from src.methods.tent import Tent
@@ -46,9 +47,11 @@ def build_method(cfg, model):
         return Source(model)
     if cfg["method"] == "tent":
         return Tent(model, lr=cfg["lr"], beta=cfg["beta"], weight_decay=cfg["weight_decay"])
-    if cfg["method"] == "sar":
-        return SAR(model, NUM_CLASSES[cfg["dataset"]], lr=cfg["lr"], momentum=cfg["momentum"],
-                   rho=cfg["rho"], margin_factor=cfg["margin_factor"], reset_em=cfg["reset_em"])
+    if cfg["method"] in ("sar", "aace_tta"):                     # same settings; only the perturbation differs
+        cls = SAR if cfg["method"] == "sar" else AACETTA
+        return cls(model, NUM_CLASSES[cfg["dataset"]], lr=cfg["lr"], momentum=cfg["momentum"],
+                   rho=cfg["rho"], margin_factor=cfg["margin_factor"], reset_em=cfg["reset_em"],
+                   use_filter=cfg.get("filter", True), use_reset=cfg.get("reset", True))
     raise ValueError(f"unknown method {cfg['method']!r}")
 
 

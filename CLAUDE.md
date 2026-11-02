@@ -22,9 +22,8 @@
 6. **Do not rewrite working code.** The five check scripts in `scripts/` are verified working.
 7. **Never assume a discussed feature exists.** `src/` currently contains the WP2 framework
    (stream, error metric, seeding, forgetting measurement), the shared BN setup, the entropy
-   loss, the verified AACE loss, the SAM perturb/restore helper, and three methods: Source, TENT
-   and SAR (§5, §9). **AACE-TTA does not exist yet** (only the longhand smoke-test version in
-   `check_end_to_end.py`).
+   loss, the verified AACE loss, the SAM perturb/restore helper, and four methods: Source, TENT,
+   SAR and AACE-TTA (§5, §9). No run queue, no seed randomness, no analysis notebooks yet.
 8. **Never fabricate experimental results.** Every number in §6 and in `PROJECT_HANDOVER.md` §7
    came from a command the user actually ran and pasted back. Numbers taken from papers are
    explicitly labelled as such. If you produce a new number, it must come from a real run whose
@@ -32,7 +31,8 @@
 9. **Match existing conventions** (§8): module docstring, numbered print sections, a `check()`
    helper that appends to `results`, and a final `ALL ... PASSED` / `SOME CHECKS FAILED` line.
 10. **Continue from §9 "Immediate next step".** Source-only, TENT and SAR all match published
-    numbers; WP3 and WP4 are complete and the next *build* task is AACE-TTA (Work Package 5).
+    numbers; WP3–WP5 are complete (AACE-TTA has first single-run results); next is preparing
+    WP6 — three decisions in §9 come first.
 11. **Do not ask the user questions answered in this file** (hardware, versions, paths, decisions,
     professor's approval, dataset locations).
 12. **Update this file and `PROJECT_HANDOVER.md`** whenever an architectural decision, experiment,
@@ -59,7 +59,7 @@
 | **Type** | Bachelor Thesis Project (BTP), single student |
 | **Student** | Vivek (first name only given; full name/roll/department **not supplied** — title block of the proposal PDF still says only "Vivek") |
 | **Domain** | Deep learning · Test-Time Adaptation (TTA) · out-of-distribution robustness · sharpness-aware optimization |
-| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3 and WP4 (verified AACE loss) complete; AACE-TTA (WP5) next. |
+| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 preparation next. |
 | **Project root** | `C:\E drive\Anti Gravity\BTP\aace-tta` (Windows; **path contains spaces — always quote it**) |
 | **Git** | Local repository, branch `main`. No remote configured. |
 
@@ -197,7 +197,7 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 ├── checkpoints/                                                      [gitignored]
 │   ├── cifar10/corruptions/Standard.pt                      292 MB
 │   └── cifar100/corruptions/Hendrycks2020AugMix_ResNeXt.pt   27.7 MB
-├── configs/                   {source,tent,sar}_cifar{10,100}.yaml (one config per run)
+├── configs/                   {source,tent,sar,aace_tta}_cifar{10,100}.yaml (one config per run)
 ├── data/                                                             [gitignored]
 │   ├── cifar-10-batches-py/   clean CIFAR-10 (10,000 test images)
 │   ├── cifar-100-python/      clean CIFAR-100 (10,000 test images)
@@ -220,9 +220,9 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 │   ├── methods/source.py      ✅ Source(model): eval() + no_grad(); defines the method interface
 │   ├── methods/bn.py          ✅ configure_bn(model): TENT's BN-only recipe, shared by all methods
 │   ├── methods/tent.py        ✅ Tent(model, lr, beta, weight_decay): Adam, 1 step, no reset
-│   ├── methods/sam.py         ✅ SAM(params, rho, sign, normalize): perturb() / restore(); sign +1 = SAR, −1 = AACE
-│   ├── methods/sar.py         ✅ SAR(model, num_classes, ...): filter, SAM on entropy, EMA, recovery reset; .stats per batch
-│   ├── methods/               → aace_tta                     (WP5, NOT WRITTEN)
+│   ├── methods/sam.py         ✅ SAM(params, rho, sign, normalize): perturb() / restore(); sign +1 = SAR, −1 = AACE; .cosine
+│   ├── methods/sar.py         ✅ SAR(model, num_classes, ..., use_filter, use_reset): perturbation_loss() hook; .stats
+│   ├── methods/aace_tta.py    ✅ AACETTA(SAR): sam_sign = −1, perturbation_loss = AACE on reliable pseudo-labels
 │   ├── utils/metrics.py       ✅ ErrorMeter: online error per corruption + mean
 │   ├── utils/forgetting.py    ✅ bn_source_stats(), clean_accuracy() on a deepcopy (variants A and B)
 │   └── utils/seed.py          ✅ set_seed()
@@ -365,6 +365,45 @@ The 3 CIFAR-10 resets are *false alarms*: `brightness` is easy (Source error 9.3
 model's entropy falls below e_m; after a reset the EMA restarts from one batch, hence 3 in a row.
 ⚠️ **Confound to remember:** SAR also uses a 4× smaller lr with SGD than TENT's Adam 0.001, so
 "SAR forgets less than TENT" mixes SAM with step size. AACE-TTA vs SAR is clean (same lr).
+
+### 🔬 AACE-TTA vs SAR — first results (results/aace_tta_cifar*.csv, *_batches.csv)
+
+Identical settings to SAR (same configs except `method`); single run each, and the pipeline is
+**fully deterministic** (two CIFAR-10 runs identical to every decimal), so there is no
+variance estimate yet.
+
+| | SAR C10 | AACE-TTA C10 | SAR C100 | AACE-TTA C100 |
+|---|---|---|---|---|
+| **Mean error** | 20.12 | **20.08** | 32.37 | **32.18** |
+| Corruptions better / equal / worse vs SAR | — | 11 / 3 / 1 | — | **15 / 0 / 0** |
+| Batches better / equal / worse (of 750) | — | 91 / 624 / 35 | — | 306 / 281 / 163 |
+| Clean acc. after stream, A (drop) | 94.00 (0.77) | 94.00 (0.77) | 78.66 (0.23) | 78.50 (0.39) |
+| Resets | 3 | 1 | 0 | 0 |
+| Time / ms per batch | 17.3 min / ~909 | 17.3 min / ~911 | 13.1 min / ~726 | 13.2 min / ~730 |
+
+Ours AACE-TTA C10: 27.90 25.78 35.72 12.68 34.51 13.88 11.81 16.89 16.85 14.47 8.34 12.57 23.57 19.37 26.82.
+Ours AACE-TTA C100: 41.42 38.02 39.72 25.75 38.03 27.51 25.32 31.86 30.52 36.71 24.12 27.01 31.43 28.47 36.84.
+Largest C100 gains mid-stream: fog −0.50, frost −0.41, glass −0.29.
+
+**Mechanism (RQ3), mean perturbation-gradient norm ‖g‖ by thirds of the stream:**
+
+| Batches | SAR C10 | AACE C10 | SAR C100 | AACE C100 |
+|---|---|---|---|---|
+| 1–250 | 0.766 | 4.956 | 2.306 | 6.273 |
+| 251–500 | 0.534 | 4.089 | 1.730 | 5.595 |
+| 501–750 | 0.576 | 4.273 | 1.651 | 5.574 |
+
+- AACE's ‖g‖ is 6–9× SAR's on C10 and 2.5–3.8× on C100; the ratio is largest on the easiest
+  (most confident) corruptions — e.g. C10 brightness 9.2×.
+- On C100 SAR's ‖g‖ falls 28% from the first to the last third, AACE's only 11% — partial support
+  for H1. On C10 neither declines with stream position (it tracks corruption difficulty).
+- AACE perturbation cosine between consecutive batches: ~0.17–0.36 (C10), ~0.08–0.24 (C100).
+  SAR's cosine is not logged (its runs predate the statistic) — rerun needed.
+- ⚠️ **Normalized perturbation**: ε = −ρ·g/‖g‖ has length ρ regardless of ‖g‖, so AACE's larger
+  gradient changes only the *direction*. This likely explains why the gains are small. The
+  unnormalized variant (the AACE authors' default) and the ρ sweep are where magnitude matters.
+- ⚠️ Effects are 0.04 (C10) and 0.19 (C100) points from one deterministic run each: **not yet
+  evidence**. Batches and corruptions in a continual stream are not independent samples.
 
 ### ✅ AACE loss module (`check_aace_loss.py`) — WP4 acceptance PASSED
 
@@ -553,17 +592,25 @@ optimizer (as SAR's code).
 **WP4 — AACE loss:** `src/losses/aace.py` + `scripts/check_aace_loss.py`, all checks passed,
 exact match to the reference (§6).
 
+**WP5 — AACE-TTA:** `src/methods/aace_tta.py` (subclass of SAR), SAR refactored with a
+`perturbation_loss()` hook and `use_filter`/`use_reset` switches, `SAM.cosine`, configs.
+Toy cross-checks: refactored SAR still 0.0 from `third_party/SAR`; AACE-TTA ≤ 3e-11 from
+`check_end_to_end.py`'s longhand step; both perturbations lower p(ŷ) and raise entropy. Results (§6).
+
+**Decisions (user, WP5):** AACE-TTA core **keeps SAR's filter and recovery reset** (switchable,
+`filter:`/`reset:` in configs; off = WP7 ablation); the AACE perturbation uses the **reliable
+samples only**.
+
 ### Not started ⬜
-Perturbation-direction consistency (cosine between consecutive perturbations) for RQ3,
-AACE-TTA, every comparison experiment, the run queue (needed before WP6).
+Run queue, seed randomness, SAR rerun with cosine, every multi-run experiment, analysis figures.
 
-### ⭐ Immediate next step — Work Package 5: AACE-TTA
+### ⭐ Immediate next step — prepare Work Package 6 (decide first, then build)
 
-| | |
+| Decision | Why it is needed |
 |---|---|
-| **What** | `src/methods/aace_tta.py`: shared `configure_bn()`, SGD lr 0.00025 momentum 0.9 (same as SAR), `SAM(sign=-1, normalize=True)` with ρ 0.05, perturbation gradient from `aace(logits, ŷ).mean()`, update from entropy at θ+ε; `.stats` like SAR's (‖g‖ etc.) plus perturbation cosine to the previous step; configs for both datasets; cross-check one step against `aace_tta_step()` in `check_end_to_end.py`. |
-| **Decide with the user first** | Open question 4: does the AACE-TTA *core* include SAR's reliable-sample filter and recovery reset? If AACE-TTA lacks them, AACE-TTA vs SAR changes two things at once. Candidate design: core = SAR with only the perturbation loss swapped (filter + reset kept), plus a "no filter/reset" variant as ablation. Also: are the pseudo-labels / AACE taken over all samples or only the reliable ones? |
-| **Acceptance** | Quick test first; full runs complete without NaN; all stats logged. No published number exists — this is the experiment. |
+| **1. Source of run-to-run randomness** | The pipeline is fully deterministic: `seed` currently changes nothing, so "3 seeds" would be 3 identical runs. Options: shuffle image order *within* each corruption by seed, or vary the *corruption order* by seed. Must be identical for all methods. |
+| **2. Normalized vs unnormalized perturbation in the main table** | With normalization AACE only changes ε's direction (gains 0.04 / 0.19 pts). The unnormalized variant (AACE authors' default) lets AACE's 3–9× larger gradient act. Needs a `normalize:` config key and SAR + AACE-TTA runs in both forms; ρ for unnormalized must be chosen (held-out corruptions). |
+| **3. Run queue** | One script that runs a list of configs back-to-back (and skips ones whose results exist) — ~30+ runs in WP6. |
 
 Then WP6 (experiments) → WP6 (experiments) →
 WP7 (analysis/ablations) → WP8 (extensions + thesis). Full detail in `PROJECT_HANDOVER.md` §14.
