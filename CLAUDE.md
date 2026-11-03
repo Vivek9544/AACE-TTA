@@ -34,8 +34,8 @@
    helper that appends to `results`, and a final `ALL ... PASSED` / `SOME CHECKS FAILED` line.
 10. **Continue from §9 "Immediate next step".** Source-only, TENT and SAR all match published
     numbers; WP3–WP5 are complete (AACE-TTA has first single-run results); WP6 preparation is
-    complete (decisions + held-out tuning, §6/§9); WP6 main runs are complete (§6); next is
-    WP7 — its order is to be agreed with the user (§9).
+    complete (decisions + held-out tuning, §6/§9); WP6 main runs are complete (§6); the user
+    stopped experiments after WP6 — only WP7 D (figures) was done; next is the report (§9).
 11. **Do not ask the user questions answered in this file** (hardware, versions, paths, decisions,
     professor's approval, dataset locations).
 12. **Update this file and `PROJECT_HANDOVER.md`** whenever an architectural decision, experiment,
@@ -62,7 +62,7 @@
 | **Type** | Bachelor Thesis Project (BTP), single student |
 | **Student** | Vivek (first name only given; full name/roll/department **not supplied** — title block of the proposal PDF still says only "Vivek") |
 | **Domain** | Deep learning · Test-Time Adaptation (TTA) · out-of-distribution robustness · sharpness-aware optimization |
-| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 complete (3 seeds): **AACE-TTA 20.09 / 32.26 vs SAR 20.12 / 32.48 vs no-SAM control 20.12 / 32.29** — the gain over SAR is removal of SAR's SAM harm (§6). WP7 next. |
+| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 complete (3 seeds): **AACE-TTA 20.09 / 32.26 vs SAR 20.12 / 32.48 vs no-SAM control 20.12 / 32.29** — the gain over SAR is removal of SAR's SAM harm (§6). Experiments stopped (user); figures done; report next. |
 | **Project root** | `C:\E drive\Anti Gravity\BTP\aace-tta` (Windows; **path contains spaces — always quote it**) |
 | **Git** | Local repository, branch `main`. No remote configured. |
 
@@ -212,6 +212,7 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 ├── docs/
 │   ├── .gitkeep
 │   ├── figures/cifar10c_samples_severity5.png    16-panel corruption figure
+│   ├── figures/fig1…fig6_*.png    report figures from scripts/make_figures.py (WP7 D)
 │   └── verification/1_gpu.txt … 7_memory.txt     saved check outputs
 ├── logs/                      <config>.log written live by run_tta.py  [gitignored]
 ├── notebooks/                 EMPTY (.gitkeep)
@@ -254,6 +255,7 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 | `check_stream.py` | Verifies `src/datasets/cifar_c.py`: order, **bit-identical to RobustBench's loader** (15/15, both datasets), severity slicing, 750-batch structure, labels; section 5 (WP6): seeded shuffle reproducible, unaffected by the global RNG, a permutation with labels attached | ✅ passes (incl. section 5) |
 | `run_queue.py` | Runs configs back-to-back, each in its own `run_tta.py` process: `python scripts\run_queue.py configs\tune\*.yaml [--force] [--max-batches N]`. Expands wildcards itself (PowerShell does not); **skips configs whose results CSV has a mean row**; appends to `logs/queue.log`; ends with a summary table; exit 1 if any run failed. In smoke-test mode the error column is blank | ✅ works (48 tuning runs) |
 | `run_tta.py` | **Experiment entry point.** `python scripts\run_tta.py configs\<name>.yaml [--log-every N] [--max-batches N]` → per-corruption online error, clean accuracy after each corruption (forgetting A and B), mean, saved to `results/<name>.csv`; live log in `logs/<name>.log` (`Get-Content logs\<name>.log -Wait`). `--max-batches` = quick timing test, saves nothing. Sets `expandable_segments` before importing torch. `build_method()` maps `cfg["method"]` to a class; logs the method's `derived` values and every reset; writes `results/<name>_batches.csv` from the method's `.stats`. Optional config keys: `corruptions` (default the 15), `shuffle` (default false; true → images shuffled within each corruption with seed `seed`), `normalize`, `filter`, `reset` (default true), `forgetting` (default true; false skips clean evaluation, CSV clean columns blank) | ✅ works (all four methods) |
+| `make_figures.py` | Report figures from existing results only (WP6 main runs + Source; fig 1 analytic): fig1 gradient vs confidence, fig2 error per corruption, fig3 paired difference to no SAM, fig4 ‖g‖ over the stream, fig5 direction cosine, fig6 forgetting → `docs/figures/`. Means over 3 seeds; fixed colours (AACE blue, SAR orange, no SAM aqua, TENT gray) | ✅ all 6 written and inspected |
 | `check_aace_loss.py` | `src/losses/aace.py` vs `third_party/AACE` (read only here): values + gradients, all 3 modes, target properties, grad = p − t, growing label gradient, saturation, GPU | ✅ passes (`docs/verification/8_aace_loss.txt`) |
 | `check_memory.py` | VRAM free at start; 6 TENT steps on each model: ms/step, peak allocated/reserved, fits-in-VRAM check. `--expandable` flag | ✅ passes with `--expandable` |
 | `download_clean_cifar.py` | torchvision download of clean CIFAR-10/100 | ✅ ran |
@@ -735,19 +737,33 @@ section 5, passed), `normalize:` / `corruptions:` / `shuffle:` / `forgetting:` c
 unnormalized, ρ = 0 control, TENT; × 2 datasets × seeds 0–2), all run (~9 h). Results and the
 seven conclusions are in §6. The SAR runs now log the perturbation cosine.
 
+**WP7 D — figures:** `scripts/make_figures.py`, six figures in `docs/figures/` (§5.1).
+
+**Decision (user, after WP6): the experimental work stops here.** WP7 ablations A–C are **not**
+run; only D (figures) was done. Next is the report built from the results so far: claims 1–6 of
+the problem statement are supported; "SAM adds a benefit of its own" is *not* shown (ρ = 0
+matches AACE-TTA) and the small-batch claim (H3 vs SAR) is untested — both go into
+limitations / future work, never into the claims.
+
 ### Not started ⬜
-WP7 ablations, analysis figures, WP8.
+WP7 A–C (deliberately dropped, future work), WP8 report/thesis.
 
-### ⭐ Immediate next step — WP7: agree the order with the user, then build
+### ⭐ Immediate next step — the report (WP8)
 
-The WP6 result reframes WP7. Candidate ablations (each on the full stream, paired seeds):
+Written first person as the student, no timelines, every number from §6 / `results/`, figures
+from `docs/figures/`. Structure agreed in conversation: introduction & problem statement;
+background; method (incl. the AACE-descent correction); setup (protocol, seeds, held-out ρ
+tuning, ρ = 0 control); baseline reproduction; results; mechanism (figs 4–5); discussion &
+limitations; future work (candidates A–C below).
+
+Future-work candidates (not run; each would be on the full stream, paired seeds):
 
 | Candidate | Question it answers |
 |---|---|
 | **A. What prevents collapse** — ρ = 0 with filter off; with reset off; TENT with SGD lr 0.00025 | WP6 conclusion 5: stability is not from SAM, so from what? Also removes the TENT-vs-SAR lr confound. |
 | **B. Batch size** {16, 32, 64} (and 4/8 if feasible) for SAR, AACE-TTA, ρ = 0 | RQ4, H3: SAR claims SAM matters most at small batches — where AACE's consistent direction might help. |
 | **C. Full-stream ρ sweep** (larger ρ) | Does a bigger AACE perturbation ever beat no SAM, or does SAM only hurt here? |
-| **D. Analysis figures** from existing `_batches.csv` | ‖g‖ and cosine over the stream, error trajectories, TENT collapse curve — no new runs. |
+| ~~D. Analysis figures~~ | ✅ done (`scripts/make_figures.py`). |
 
 Caveats: reset counts are confounded with ρ; the canonical-order runs in
 `results/{sar,aace_tta}_cifar*.csv` stay as the published-protocol reference.

@@ -476,6 +476,17 @@ reference's target sums to 1 + pp_adv, a quirk not worth replicating. Result (E1
    pairs) only because SAR's entropy-based perturbation hurts (+0.19 vs no SAM); AACE-TTA ≈ no
    SAM. The AACE perturbation is far more consistent (RQ3/H1 supported), without an accuracy gain.
 
+### Phase M — scope decision and figures
+1. The student asked how far the project is from completion and whether the current results
+   support the problem statement. Assessment given: claims 1–6 supported (TENT instability, the
+   vanishing entropy gradient, SAR's weak/harmful perturbation, AACE fixing it, lower error than
+   TENT and SAR, less forgetting than TENT); not shown: SAM adding a benefit of its own; untested:
+   small-batch advantage. **Student's decision: stop experiments; do WP7 D (figures) only.**
+2. `scripts/make_figures.py` → six PNGs in `docs/figures/` from existing results. Palette checked
+   with a colour-vision validator (blue / orange / aqua pass; aqua below 3:1 contrast, so every
+   line is named in a legend). Each figure was rendered and inspected; label collisions, wide titles
+   and a percentage computed on smoothed instead of raw values were fixed.
+
 ---
 
 ## 5. Script-by-script reference
@@ -841,10 +852,12 @@ tuning runs, ρ decision (Phase K, E12).
 
 **Also completed (WP6):** 36 main runs over 3 seeds (Phase L, E13).
 
-**In progress:** nothing. Next: agree the WP7 order with the student (`CLAUDE.md` §9 lists
-candidates A–D).
+**Also completed (WP7 D):** six report figures (Phase M).
 
-**Pending:** WP7–WP8.
+**In progress:** nothing. Next: the report (`CLAUDE.md` §9). WP7 A–C deliberately not run
+(student's decision) — future work.
+
+**Pending:** WP8 report / thesis.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -926,14 +939,13 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
 **WP2:** ✅. **WP3:** TENT ✅, SAR ✅. **WP4:** AACE loss ✅. **WP5:** AACE-TTA ✅ (first results).
-**WP6:** ✅ (Phase K, L; E12, E13).
+**WP6:** ✅ (Phase K, L; E12, E13). **WP7:** D ✅ (figures); A–C dropped by the student (future work).
 
 ### ⭐ Start here
-**WP7.** Agree the order of candidates A–D (`CLAUDE.md` §9) with the student, then build one at a
-time with the same queue workflow (smoke test → one seed → remaining seeds). Every comparison is
-paired by seed and includes the ρ = 0 control. Do not read reset counts as a stability measure
-on their own (they depend on ρ, E12). Report the AACE-vs-SAR gain together with the ρ = 0
-result — never alone.
+**The report.** Build it from `CLAUDE.md` §6 and `docs/figures/` (structure in `CLAUDE.md` §9),
+first person as the student, no timelines. Report the AACE-vs-SAR gain together with the ρ = 0
+result — never alone. Do not read reset counts as a stability measure (they depend on ρ, E12).
+Do not start new experiments unless the student asks.
 
 ---
 
