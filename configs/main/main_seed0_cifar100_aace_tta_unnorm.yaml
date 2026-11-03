@@ -1,0 +1,20 @@
+# WP6 main run: aace_tta, cifar100, UNNORMALIZED perturbation, matched-length rho 0.01
+# (= 0.05 / mean held-out ||g||, chosen on the held-out corruptions only).
+# Full 15-corruption continual stream, forgetting measured.
+method: aace_tta
+dataset: cifar100
+model: Hendrycks2020AugMix_ResNeXt
+severity: 5
+batch_size: 200
+lr: 0.00025
+momentum: 0.9
+rho: 0.01
+normalize: false
+margin_factor: 0.4       # reliable-sample margin E_0 = 0.4 * ln C
+reset_em: 0.2            # SAR's ImageNet value; rescaled in sar.py to 0.2 * ln C / ln 1000
+filter: true
+reset: true
+seed: 0
+shuffle: true            # images shuffled within each corruption (seed); corruption order unchanged
+data_dir: data
+checkpoint_dir: checkpoints

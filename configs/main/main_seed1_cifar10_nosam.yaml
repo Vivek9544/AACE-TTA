@@ -1,0 +1,20 @@
+# WP6 main run: CONTROL, rho = 0 (SAM off), cifar10.
+# At rho = 0 SAR and AACE-TTA are the same algorithm (verified bit-identical), so one config.
+# Full 15-corruption continual stream, forgetting measured.
+method: sar
+dataset: cifar10
+model: Standard
+severity: 5
+batch_size: 200
+lr: 0.00025
+momentum: 0.9
+rho: 0.0
+normalize: false
+margin_factor: 0.4       # reliable-sample margin E_0 = 0.4 * ln C
+reset_em: 0.2            # SAR's ImageNet value; rescaled in sar.py to 0.2 * ln C / ln 1000
+filter: true
+reset: true
+seed: 1
+shuffle: true            # images shuffled within each corruption (seed); corruption order unchanged
+data_dir: data
+checkpoint_dir: checkpoints

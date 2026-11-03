@@ -24,7 +24,8 @@
    (stream, error metric, seeding, forgetting measurement), the shared BN setup, the entropy
    loss, the verified AACE loss, the SAM perturb/restore helper, and four methods: Source, TENT,
    SAR and AACE-TTA (§5, §9), plus the WP6 infrastructure (seeded shuffle, `normalize:` key,
-   run queue, held-out ρ tuning). No WP6 main runs and no analysis notebooks yet.
+   run queue, held-out ρ tuning) and the 36 WP6 main runs. No WP7 ablations and no analysis
+   notebooks/figures yet.
 8. **Never fabricate experimental results.** Every number in §6 and in `PROJECT_HANDOVER.md` §7
    came from a command the user actually ran and pasted back. Numbers taken from papers are
    explicitly labelled as such. If you produce a new number, it must come from a real run whose
@@ -33,7 +34,8 @@
    helper that appends to `results`, and a final `ALL ... PASSED` / `SOME CHECKS FAILED` line.
 10. **Continue from §9 "Immediate next step".** Source-only, TENT and SAR all match published
     numbers; WP3–WP5 are complete (AACE-TTA has first single-run results); WP6 preparation is
-    complete (decisions + held-out tuning, §6/§9); next is building the WP6 main-run configs.
+    complete (decisions + held-out tuning, §6/§9); WP6 main runs are complete (§6); next is
+    WP7 — its order is to be agreed with the user (§9).
 11. **Do not ask the user questions answered in this file** (hardware, versions, paths, decisions,
     professor's approval, dataset locations).
 12. **Update this file and `PROJECT_HANDOVER.md`** whenever an architectural decision, experiment,
@@ -60,7 +62,7 @@
 | **Type** | Bachelor Thesis Project (BTP), single student |
 | **Student** | Vivek (first name only given; full name/roll/department **not supplied** — title block of the proposal PDF still says only "Vivek") |
 | **Domain** | Deep learning · Test-Time Adaptation (TTA) · out-of-distribution robustness · sharpness-aware optimization |
-| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 preparation done: seeded shuffle, run queue, held-out ρ tuning + noise floor (§6). WP6 main runs next. |
+| **Status** | Setup phase **complete and approved by the supervisor**. WP2 evaluation framework built; **Source-only, TENT and SAR match published numbers**, including TENT's CIFAR-100-C collapse (§6). WP3–WP5 complete: **AACE-TTA 20.08% / 32.18% vs SAR 20.12% / 32.37%** (single deterministic run). WP6 complete (3 seeds): **AACE-TTA 20.09 / 32.26 vs SAR 20.12 / 32.48 vs no-SAM control 20.12 / 32.29** — the gain over SAR is removal of SAR's SAM harm (§6). WP7 next. |
 | **Project root** | `C:\E drive\Anti Gravity\BTP\aace-tta` (Windows; **path contains spaces — always quote it**) |
 | **Git** | Local repository, branch `main`. No remote configured. |
 
@@ -201,6 +203,7 @@ C:\E drive\Anti Gravity\BTP\aace-tta\
 ├── configs/                   {source,tent,sar,aace_tta}_cifar{10,100}.yaml (one config per run)
 │   └── tune/                  48 held-out tuning configs (4 held-out corruptions, forgetting off):
 │                              unnorm ρ grid, normalized ρ 0.05, ρ = 0 control, normalized × seeds 0-2
+│   └── main/                  36 WP6 main-run configs main_seed{0,1,2}_{dataset}_{setting}.yaml
 ├── data/                                                             [gitignored]
 │   ├── cifar-10-batches-py/   clean CIFAR-10 (10,000 test images)
 │   ├── cifar-100-python/      clean CIFAR-100 (10,000 test images)
@@ -481,6 +484,66 @@ the grid — **SAR C10 0.1, SAR C100 0.02, AACE C10 0.01, AACE C100 0.01**. Argm
 rejected (C10 is noise; C100 slides to ρ = 0). Matched length makes normalized vs unnormalized
 differ only in whether ε's size follows ‖g‖ over the stream (H1).
 
+### ✅ WP6 main runs (configs/main/, results/main_seed{0,1,2}_*.csv) — 36 runs, mean ± SD over 3 seeds
+
+Full 15-corruption continual stream, batch 200, severity 5, `shuffle: true` (seed = image order
+within each corruption), forgetting on. Settings as §9 decisions. Source is order-independent
+(no adaptation) → `results/source_cifar*.csv` (43.52 / 46.44) applies to every seed.
+
+| Setting | C10 error | C10 forget A | C100 error | C100 forget A |
+|---|---|---|---|---|
+| TENT | 20.47 ± 0.51 | 8.16 ± 0.79 | **64.65 ± 1.51** | **73.58 ± 1.36** |
+| SAR, normalized ρ 0.05 | 20.12 ± 0.02 | 0.76 ± 0.01 | 32.48 ± 0.05 | 0.35 ± 0.01 |
+| SAR, unnormalized ρ 0.1 / 0.02 | 20.14 ± 0.04 | 0.76 ± 0.02 | 32.48 ± 0.05 | 0.33 ± 0.06 |
+| **AACE-TTA, normalized ρ 0.05** | **20.09 ± 0.03** | 0.77 ± 0.01 | **32.26 ± 0.03** | 0.34 ± 0.04 |
+| AACE-TTA, unnormalized ρ 0.01 | 20.09 ± 0.04 | 0.75 ± 0.02 | 32.27 ± 0.03 | 0.32 ± 0.04 |
+| ρ = 0 control (no SAM) | 20.12 ± 0.04 | 0.75 ± 0.01 | 32.29 ± 0.01 | 0.31 ± 0.10 |
+
+Per seed (C10 / C100): TENT 20.59 20.90 19.91 / 63.95 66.38 63.61; SAR norm 20.13 20.09 20.13 /
+32.53 32.43 32.48; AACE norm 20.10 20.05 20.11 / 32.29 32.26 32.24; ρ = 0 20.12 20.08 20.15 /
+32.30 32.29 32.29.
+
+**Paired differences** (same seed = same image order; per-seed mean-error difference, and
+better / equal / worse over the 45 seed × corruption pairs):
+
+| Comparison | C10 | C100 |
+|---|---|---|
+| AACE norm − SAR norm | −0.03, −0.04, −0.02 (31/8/6) | **−0.24, −0.17, −0.24 (44/0/1)** |
+| AACE unnorm − SAR unnorm | −0.06, −0.05, −0.04 (35/2/8) | −0.24, −0.20, −0.19 (44/0/1) |
+| SAR norm − ρ = 0 | +0.01, +0.01, −0.02 (17/11/17) | **+0.23, +0.14, +0.19 (4/0/41)** |
+| AACE norm − ρ = 0 | −0.02, −0.03, −0.04 (34/4/7) | −0.01, −0.03, −0.05 (31/1/13) |
+| AACE unnorm − AACE norm | −0.01, 0.00, +0.02 | +0.01, −0.01, +0.03 |
+| SAR unnorm − SAR norm | +0.02, +0.01, +0.04 (11/1/33) | +0.01, +0.02, −0.02 |
+
+**Mechanism (RQ3), mean over seeds, by thirds of the stream:**
+
+| | ‖g‖ C10 | cosine C10 | ‖g‖ C100 | cosine C100 |
+|---|---|---|---|---|
+| SAR | 0.765 → 0.528 → 0.577 (−24%) | 0.032 / 0.031 / 0.036 | 2.293 → 1.721 → 1.657 (−28%) | 0.094 / 0.045 / 0.036 |
+| AACE-TTA | 4.95 → 4.09 → 4.27 (−14%) | 0.231 / 0.291 / 0.279 | 6.27 → 5.59 → 5.59 (−11%) | 0.176 / 0.126 / 0.117 |
+
+Resets (C10, per seed): SAR norm 2/2/1, AACE norm 1/1/1, ρ = 0 7/4/4 (confounded with ρ, §6
+tuning); C100: none.
+
+**Conclusions (WP6):**
+1. **AACE-TTA < SAR**: −0.22 points on C100 (44 of 45 pairs, every seed), −0.03 on C10 (every
+   seed, small). Same in both perturbation forms.
+2. **The gain is removal of harm, not added benefit:** SAR's entropy perturbation is *worse than
+   no SAM* on C100 (+0.19, 41 of 45 pairs); AACE-TTA ≈ ρ = 0 (−0.03 C100, −0.03 C10; negative in
+   all 6 seed × dataset pairs for the normalized form, but only a few hundredths — not a
+   practically meaningful gain).
+3. **Normalized vs unnormalized (matched length): no difference** for AACE; SAR unnormalized is
+   marginally worse on C10. H1's magnitude argument does not show up in accuracy here.
+4. **H1 (mechanism) supported:** AACE's perturbation gradient is 6–9× / 3× larger, declines half
+   as much over the stream, and its direction is 4–9× more consistent between batches (SAR's is
+   nearly random, cosine ≈ 0.03). This does not translate into lower error than no SAM.
+5. **Stability does not come from SAM:** ρ = 0 does not collapse (C100 32.29, forgetting 0.31)
+   while TENT does (64.65, forgetting 73.6). The difference is filter / reset / optimizer and lr —
+   WP7 must isolate which.
+6. **Forgetting (RQ2):** all SAM-family settings ≈ 0.3 (C100) / 0.76 (C10) points, no differences
+   between them; TENT 73.6 / 8.2. H3's "vs SAR" part is untested at batch 200 (small batches: WP7).
+7. TENT is order-sensitive (C100 SD 1.51; canonical 60.86); the collapse occurs for every seed.
+
 ### GPU memory and speed (`check_memory.py`, `run_tta.py --max-batches 50`)
 
 | | Default allocator | `expandable_segments:True` |
@@ -668,16 +731,26 @@ section 5, passed), `normalize:` / `corruptions:` / `shuffle:` / `forgetting:` c
   algorithm for SAR and AACE-TTA — proven bit-identical) to separate "AACE helps" from "SAR's
   SAM hurts".
 
+**WP6 main runs:** `configs/main/` (36 configs: SAR / AACE-TTA × normalized / matched-length
+unnormalized, ρ = 0 control, TENT; × 2 datasets × seeds 0–2), all run (~9 h). Results and the
+seven conclusions are in §6. The SAR runs now log the perturbation cosine.
+
 ### Not started ⬜
-WP6 main runs (incl. SAR rerun with cosine), analysis figures, WP7 ablations.
+WP7 ablations, analysis figures, WP8.
 
-### ⭐ Immediate next step — WP6 main runs
+### ⭐ Immediate next step — WP7: agree the order with the user, then build
 
-| | |
+The WP6 result reframes WP7. Candidate ablations (each on the full stream, paired seeds):
+
+| Candidate | Question it answers |
 |---|---|
-| **Build** | `configs/main/` (or similar), all with `shuffle: true`, seeds 0/1/2, full 15-corruption stream, forgetting on: SAR norm, AACE-TTA norm, SAR unnorm, AACE-TTA unnorm, ρ = 0 control — × 2 datasets × 3 seeds = 30 runs; plus Source and TENT reference runs (Source is order-independent within a corruption → 1 run suffices; TENT × 3 seeds). |
-| **Then** | Smoke test (`--max-batches 5`), full queue, aggregate mean ± SD and paired AACE − SAR differences per seed. |
-| **Caveats** | Reset counts are confounded with ρ (§6 tuning); compare collapse via error/forgetting trajectories, not resets alone. The canonical-order runs in `results/{sar,aace_tta}_cifar*.csv` stay as the published-protocol reference. |
+| **A. What prevents collapse** — ρ = 0 with filter off; with reset off; TENT with SGD lr 0.00025 | WP6 conclusion 5: stability is not from SAM, so from what? Also removes the TENT-vs-SAR lr confound. |
+| **B. Batch size** {16, 32, 64} (and 4/8 if feasible) for SAR, AACE-TTA, ρ = 0 | RQ4, H3: SAR claims SAM matters most at small batches — where AACE's consistent direction might help. |
+| **C. Full-stream ρ sweep** (larger ρ) | Does a bigger AACE perturbation ever beat no SAM, or does SAM only hurt here? |
+| **D. Analysis figures** from existing `_batches.csv` | ‖g‖ and cosine over the stream, error trajectories, TENT collapse curve — no new runs. |
+
+Caveats: reset counts are confounded with ρ; the canonical-order runs in
+`results/{sar,aace_tta}_cifar*.csv` stay as the published-protocol reference.
 
 Then WP7 (analysis/ablations) → WP8 (extensions + thesis). Full detail in `PROJECT_HANDOVER.md` §11.
 

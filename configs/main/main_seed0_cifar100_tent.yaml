@@ -1,0 +1,14 @@
+# WP6 main run: TENT reference, cifar100 (Adam, as configs/tent_cifar100.yaml).
+# Full 15-corruption continual stream, forgetting measured.
+method: tent
+dataset: cifar100
+model: Hendrycks2020AugMix_ResNeXt
+severity: 5
+batch_size: 200
+lr: 0.001            # write 0.001, not 1e-3: PyYAML reads 1e-3 as a string
+beta: 0.9
+weight_decay: 0.0
+seed: 0
+shuffle: true            # images shuffled within each corruption (seed); corruption order unchanged
+data_dir: data
+checkpoint_dir: checkpoints

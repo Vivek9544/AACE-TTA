@@ -367,7 +367,8 @@ checks were then archived with
 | `6c2fdff` | Add SAM helper and SAR with per-batch stats; matches published SAR (WP3 complete) | `src/methods/{sam,sar}.py`, SAR configs/results |
 | `93f19cd` | Add AACE loss module; matches reference exactly (WP4) | `src/losses/aace.py`, `check_aace_loss.py` |
 | `2a60020` | Add AACE-TTA (SAR subclass, AACE perturbation); first results vs SAR (WP5) | `src/methods/aace_tta.py`, configs/results |
-| *(next)* | WP6 preparation commit | seeded shuffle, `run_queue.py`, `configs/tune/`, `results/tune_*` |
+| `d385d91` | Add seeded shuffle, run queue and held-out rho tuning; choose matched-length rho (WP6 prep) | seeded shuffle, `run_queue.py`, `configs/tune/`, `results/tune_*` |
+| *(next)* | WP6 main runs commit | `configs/main/`, `results/main_*`, docs |
 
 Hashes verified with `git log`. **The separate WP2-step-1 commit never happened**:
 `cifar_c.py` went in with `f9aaf9c`, while `check_stream.py` stayed untracked and
@@ -463,6 +464,17 @@ reference's target sums to 1 + pp_adv, a quirk not worth replicating. Result (E1
 6. **Decision** (student approved): matched-length unnormalized ρ (0.05 / mean held-out ‖g‖) —
    SAR 0.1 / 0.02, AACE 0.01 / 0.01 (C10 / C100) — and a full-stream ρ = 0 control in WP6.
 7. Bug fixed: the queue's smoke-test summary showed old full-run errors read from disk (§7 #15).
+
+### Phase L — WP6 main runs
+1. `configs/main/`: 36 configs named `main_seed{s}_{dataset}_{setting}` so the queue (which sorts)
+   finishes a complete seed before starting the next. No new Source runs: Source does not adapt,
+   so image order cannot change its per-corruption error.
+2. Smoke test (36/36, blank error column — §7 #15 fix confirmed, peak reserved ≤ 5.49 GB), then
+   seed 0 (175 min) checked before committing to seeds 1–2 (350 min). Seed 0 already showed the
+   pattern: SAR worse than ρ = 0 on all 15 C100 corruptions.
+3. Results and conclusions: experiment E13. Headline — AACE-TTA beats SAR (C100 −0.22, 44/45
+   pairs) only because SAR's entropy-based perturbation hurts (+0.19 vs no SAM); AACE-TTA ≈ no
+   SAM. The AACE perturbation is far more consistent (RQ3/H1 supported), without an accuracy gain.
 
 ---
 
@@ -707,8 +719,25 @@ harm rather than added benefit — the full-stream ρ = 0 control decides. Reset
 ρ (perturbed-point entropy feeds the reset EMA): C10 ρ = 0 → 8 resets.
 *Decision:* matched-length unnormalized ρ, see Phase K.
 
+### Experiment E13 — WP6 main runs, 3 seeds ✅
+36 runs (`configs/main/`), full stream, image order shuffled by seed, forgetting on. Full tables
+in `CLAUDE.md` §6. Mean error ± SD (C10 / C100): TENT 20.47 ± 0.51 / 64.65 ± 1.51;
+SAR norm 20.12 ± 0.02 / 32.48 ± 0.05; AACE-TTA norm 20.09 ± 0.03 / 32.26 ± 0.03; ρ = 0
+20.12 ± 0.04 / 32.29 ± 0.01; unnormalized forms within 0.02 of their normalized counterparts.
+*Paired:* AACE − SAR −0.03 (C10) / −0.22 (C100, 44/45 pairs); SAR − ρ0 +0.00 / +0.19 (41/45
+worse); AACE − ρ0 −0.03 / −0.03.
+*Mechanism:* AACE ‖g‖ declines 11–14% over the stream vs SAR 24–28%; consecutive-direction
+cosine 0.12–0.29 vs 0.03–0.09.
+*Interpretation:* SAR's entropy perturbation is harmful in this setting (CIFAR, BN-only, batch
+200, ρ 0.05); swapping it for AACE removes the harm and gives a far more consistent direction,
+but no SAM variant beats plain filtered entropy minimization by more than a few hundredths.
+Collapse prevention comes from something other than SAM (ρ = 0 is stable; TENT is not).
+Hypotheses: H1 supported for the perturbation itself; H2 holds (≤ SAR, < TENT) but via harm
+removal; H3 holds vs TENT, untested vs SAR at small batches.
+
 ### Proposed, NOT executed
-WP6 main runs (configs not yet built), the stability analysis, all WP7 ablations (batch size,
+Analysis figures, all WP7 ablations (what prevents collapse: filter / reset / TENT with SGD;
+batch size,
 ρ sweep on the full stream, η, with/without SAR's filter/reset, AACE target mode, TENT with SAR's
 optimizer as a control), EATA/CoTTA, ImageNet-C.
 
@@ -810,9 +839,12 @@ logging; WP3 complete.
 **Also completed (WP6 preparation):** seeded shuffle, run queue, new config keys, 48 held-out
 tuning runs, ρ decision (Phase K, E12).
 
-**In progress:** nothing. Next: build and run the WP6 main-run configs (`CLAUDE.md` §9).
+**Also completed (WP6):** 36 main runs over 3 seeds (Phase L, E13).
 
-**Pending:** WP6 main runs (they include the SAR rerun with the cosine statistic), WP7–WP8.
+**In progress:** nothing. Next: agree the WP7 order with the student (`CLAUDE.md` §9 lists
+candidates A–D).
+
+**Pending:** WP7–WP8.
 
 **Known issues / limitations:**
 - `scripts/download_corruptions.py` is committed but untested.
@@ -894,13 +926,14 @@ Ordered work packages. No dates — the user has explicitly forbidden timelines.
 | **8** | **Extensions + thesis**: EATA/CoTTA/ImageNet-C if compute allows; write up | `src/methods/{eata,cotta}.py`, thesis | WP7 | Thesis draft | Every number traceable to a logged run and a config |
 
 **WP2:** ✅. **WP3:** TENT ✅, SAR ✅. **WP4:** AACE loss ✅. **WP5:** AACE-TTA ✅ (first results).
-**WP6:** preparation ✅ (Phase K, E12); main runs next.
+**WP6:** ✅ (Phase K, L; E12, E13).
 
 ### ⭐ Start here
-**Build the WP6 main-run configs** (see `CLAUDE.md` §9 for the exact grid), smoke-test them with
-`run_queue.py --max-batches 5`, then run the full queue. Aggregate mean ± SD over seeds and the
-paired AACE − SAR difference per seed. Do not read reset counts as a stability measure on their
-own (they depend on ρ, E12). Do not report the E11 differences as significant.
+**WP7.** Agree the order of candidates A–D (`CLAUDE.md` §9) with the student, then build one at a
+time with the same queue workflow (smoke test → one seed → remaining seeds). Every comparison is
+paired by seed and includes the ρ = 0 control. Do not read reset counts as a stability measure
+on their own (they depend on ρ, E12). Report the AACE-vs-SAR gain together with the ρ = 0
+result — never alone.
 
 ---
 
