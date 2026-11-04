@@ -1,0 +1,675 @@
+% BTP-I report - self-contained: needs only standard packages available on Overleaf
+% (no Thesis.cls). Compile with pdfLaTeX; Overleaf runs BibTeX automatically.
+\documentclass[12pt, a4paper, oneside]{report}
+
+\usepackage[a4paper, left=2.5cm, right=2.5cm, top=2.5cm, bottom=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{setspace}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage[round]{natbib}          % author-year citations, e.g. (Wang et al., 2021)
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{Pictures/}}          % figures are in the Pictures/ folder
+\captionsetup{font=small, labelfont=bf}
+
+% ---- report details ------------------------------------------------------------------
+\newcommand{\ttitle}{AACE-TTA: An Adaptive Adversarial Cross-Entropy Perturbation for Sharpness-Aware Continual Test-Time Adaptation}
+\newcommand{\authorname}{Thatisetti Sai Vivek}
+\newcommand{\rollnumber}{23EC39046}
+\newcommand{\supervisorname}{Prof. Prabir Kumar Biswas}
+\newcommand{\deptname}{Department of Electronics and Electrical Communication Engineering}
+\newcommand{\degreemajorname}{Electronics and Electrical Communication Engineering}
+\newcommand{\semestername}{Autumn Semester, 2026-27}
+\newcommand{\datename}{November 2026}
+\hypersetup{pdftitle={\ttitle}, pdfauthor={\authorname}}
+
+% ---- chapter headings "1 Introduction" (no "Chapter 1" line); a chapter does NOT start a
+%      new page, so no half-empty pages at chapter ends; page numbers at the bottom ---------
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]{\normalfont\LARGE\bfseries}{\thechapter}{0.8em}{}
+\titlespacing*{\chapter}{0pt}{18pt}{10pt}
+\titlespacing*{\section}{0pt}{12pt plus 3pt minus 2pt}{6pt plus 2pt}
+
+% ---- floats: allow several per page and never a page holding a single small float -------
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{12pt plus 2pt minus 4pt}
+\setlength{\floatsep}{10pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+% ---- bibliography: smaller and tighter -------------------------------------------------
+\setlength{\bibsep}{3pt plus 1pt}
+\renewcommand{\bibfont}{\small}
+\pagestyle{fancy}
+\fancyhf{}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}\cfoot{\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% short notation used throughout
+\newcommand{\Lent}{\mathcal{L}_{\mathrm{ent}}}
+\newcommand{\Laace}{\mathcal{L}_{\mathrm{AACE}}}
+\newcommand{\yhat}{\hat{y}}
+
+\begin{document}
+
+%----------------------------------------------------------------------------------------
+%	TITLE PAGE
+%----------------------------------------------------------------------------------------
+\pagenumbering{alph}% own page anchors for the title page (avoids a duplicate "page 1")
+\begin{titlepage}
+  \centering
+  \setstretch{1.15}
+  {\Large\bfseries \ttitle\par}
+  \vspace{1.0cm}
+  {BTP-I report submitted to\par}
+  {Indian Institute of Technology Kharagpur\par}
+  {in partial fulfilment for the award of the degree of\par}
+  \vspace{0.5cm}
+  {\large\bfseries Bachelor of Technology\par}
+  \vspace{0.15cm}
+  {in\par}
+  \vspace{0.15cm}
+  {\large\bfseries \degreemajorname\par}
+  \vspace{0.6cm}
+  {by\par}
+  \vspace{0.15cm}
+  {\large\bfseries \authorname\par}
+  {(\rollnumber)\par}
+  \vspace{0.6cm}
+  {Under the supervision of\par}
+  \vspace{0.15cm}
+  {\large\bfseries \supervisorname\par}
+  \vfill
+  \includegraphics[height=4cm]{iitkgp_logo.png}\par
+  \vfill
+  {\bfseries Department of Electronics and Electrical Communication Engineering\par}
+  {\bfseries Indian Institute of Technology Kharagpur\par}
+  {\semestername\par}
+  {\datename\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+\setcounter{page}{1}
+\setstretch{1.25}
+
+%----------------------------------------------------------------------------------------
+%	DECLARATION (self-declaration of bona fide work)
+%----------------------------------------------------------------------------------------
+\begin{center}{\Large\bfseries DECLARATION}\end{center}
+\vspace{0.6cm}
+
+\noindent I certify that
+\begin{enumerate}
+  \item[(a)] The work contained in this report is my own bona fide work and has been done by
+        me under the guidance of my supervisor.
+  \item[(b)] The work has not been submitted to any other Institute for any degree or diploma.
+  \item[(c)] I have conformed to the norms and guidelines given in the Ethical Code of Conduct
+        of the Institute.
+  \item[(d)] Whenever I have used materials (data, theoretical analysis, figures, and text) from
+        other sources, I have given due credit to them by citing them in the text of the report
+        and giving their details in the references. Further, I have taken permission from the
+        copyright owners of the sources, whenever necessary.
+\end{enumerate}
+
+\vfill
+\noindent
+\begin{minipage}[t]{0.5\textwidth}
+Date: \datename\\
+Place: Kharagpur
+\end{minipage}%
+\begin{minipage}[t]{0.5\textwidth}
+\raggedleft
+(\authorname)\\
+(\rollnumber)
+\end{minipage}
+\vspace{1.5cm}
+
+%----------------------------------------------------------------------------------------
+%	CERTIFICATE
+%----------------------------------------------------------------------------------------
+\clearpage
+\begin{center}
+  {\large\bfseries DEPARTMENT OF ELECTRONICS AND ELECTRICAL\\ COMMUNICATION ENGINEERING\par}
+  \vspace{0.3cm}
+  {\large\bfseries INDIAN INSTITUTE OF TECHNOLOGY KHARAGPUR\par}
+  {KHARAGPUR - 721302, INDIA\par}
+  \vspace{1.2cm}
+  {\Large\bfseries CERTIFICATE\par}
+\end{center}
+\vspace{0.8cm}
+
+\noindent This is to certify that the project report entitled ``\ttitle'' submitted by
+\authorname\ (Roll No.\ \rollnumber) to Indian Institute of Technology Kharagpur towards partial
+fulfilment of requirements for the award of degree of Bachelor of Technology in
+\degreemajorname\ is a record of bona fide work carried out under my supervision and guidance
+during \semestername.
+
+\vfill
+\noindent
+\begin{minipage}[t]{0.38\textwidth}
+Date: \datename\\
+Place: Kharagpur
+\end{minipage}%
+\begin{minipage}[t]{0.6\textwidth}
+\raggedleft
+\supervisorname\\
+Department of Electronics and Electrical\\
+Communication Engineering\\
+Indian Institute of Technology Kharagpur\\
+Kharagpur - 721302, India
+\end{minipage}
+\vspace{1.5cm}
+
+%----------------------------------------------------------------------------------------
+%	ABSTRACT AND ACKNOWLEDGEMENTS
+%----------------------------------------------------------------------------------------
+\clearpage
+\begin{center}{\Large\bfseries Abstract}\end{center}
+\vspace{0.3cm}
+
+A classifier deployed on corrupted images (noise, blur, fog) loses accuracy, and test-time
+adaptation (TTA) updates it online from the unlabelled test stream. Entropy minimisation (TENT)
+can collapse on long, continually changing streams. SAR stabilises TTA with sharpness-aware
+minimisation, but builds its perturbation from the entropy gradient, which vanishes as
+predictions become confident. This project replaces that perturbation with one computed from
+the Adaptive Adversarial Cross-Entropy (AACE) loss on the model's own pseudo-labels, whose
+gradient grows with confidence, while the weight update stays unsupervised entropy
+minimisation (AACE-TTA). On CIFAR-10-C and CIFAR-100-C under the continual protocol, with
+three seeds and settings chosen only on held-out corruptions, the re-implemented baselines
+match published values. AACE-TTA lowers the error of SAR on CIFAR-100-C from 32.48\% to
+32.26\% (better in 44 of 45 paired comparisons) and avoids TENT's collapse (64.65\%). Its
+perturbation stays larger and is far more consistent in direction. A no-perturbation control
+reaches 32.29\%, however: the gain over SAR comes from removing a harmful effect of SAR's
+entropy perturbation, not from an added benefit of sharpness-aware adaptation.
+
+\vfill
+\begin{center}{\Large\bfseries Acknowledgements}\end{center}
+\vspace{0.2cm}
+
+I thank my supervisor, Prof. Prabir Kumar Biswas, for the guidance and support given throughout
+this project.
+\vspace{1.5cm}
+
+%----------------------------------------------------------------------------------------
+%	CONTENTS
+%----------------------------------------------------------------------------------------
+\clearpage
+\tableofcontents
+
+%----------------------------------------------------------------------------------------
+%	CHAPTERS
+%----------------------------------------------------------------------------------------
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+%========================================================================================
+\chapter{Introduction}
+%========================================================================================
+
+Image classifiers trained on clean images are often deployed where images are degraded by
+noise, blur, fog or compression. On CIFAR-10-C at the strongest corruption level
+\citep{hendrycks2019benchmarking}, a WideResNet with 94.8\% clean accuracy misclassifies 43.5\%
+of corrupted images. Test-time adaptation (TTA) adapts the deployed model online using only
+the unlabelled test images as they arrive. TENT \citep{wang2021tent} updates only the scale and
+shift parameters of the batch-normalisation (BN) layers so that the predictions on each test
+batch become more confident, i.e.\ it minimises their entropy.
+
+In the realistic \emph{continual} setting the corruption keeps changing and the model is never
+reset \citep{wang2022cotta}. Entropy minimisation is then unstable, because confident wrong
+predictions reinforce themselves: on CIFAR-100-C, continual TENT ends with an error of 60.9\%,
+worse than not adapting at all (46.4\%) \citep{wang2022cotta}.
+
+\section{Problem Statement}
+
+SAR \citep{niu2023sar} stabilises TTA with sharpness-aware minimisation (SAM)
+\citep{foret2021sam}: before each update the parameters are moved to a nearby ``worse'' point
+along the gradient of the entropy, and the update uses the gradient measured there. The
+entropy gradient, however, \emph{vanishes} as predictions become confident, which is exactly
+what TTA drives the model towards. The perturbation that is meant to keep adaptation stable
+therefore loses its signal as adaptation proceeds. The Adaptive Adversarial Cross-Entropy
+(AACE) loss \citep{ratchatorn2024aace} was designed for this failure in supervised SAM: its
+gradient \emph{grows} as the model becomes confident. The problem addressed here is whether
+replacing SAR's entropy-based perturbation with an AACE-based one, computed from the model's
+own pseudo-labels, improves continual test-time adaptation.
+
+\section{Objectives and Contributions}
+
+The proposed method, AACE-TTA, keeps SAR's update (unsupervised entropy minimisation on BN
+parameters) and changes only the loss that chooses the perturbation. The work answers three
+research questions:
+\begin{itemize}
+  \item \textbf{RQ1 (accuracy):} Does AACE-TTA reduce the error of TENT and SAR under
+        continual adaptation on CIFAR-10-C and CIFAR-100-C?
+  \item \textbf{RQ2 (forgetting):} Does it keep more of the accuracy on clean images after the
+        full stream?
+  \item \textbf{RQ3 (mechanism):} Does the AACE perturbation stay larger and more consistent
+        over the stream than SAR's?
+\end{itemize}
+I re-implemented all methods in one framework and checked the baselines against published
+numbers. Reading the AACE authors' code showed that the update rule in my original proposal
+(descending the AACE loss) would make the model unlearn its own predictions; I corrected the
+method so that AACE is used only to choose the perturbation. All comparisons use three seeds,
+settings chosen without test data, and a no-perturbation control that isolates the effect of
+the perturbation itself.
+
+%========================================================================================
+\chapter{Background and Related Work}
+%========================================================================================
+
+\textbf{Test-time adaptation.} \citet{schneider2020bn} showed that simply re-estimating BN
+statistics \citep{ioffe2015bn} on test batches recovers much of the accuracy lost under
+corruption. TENT \citep{wang2021tent} additionally learns the BN scale $\gamma$ and shift
+$\beta$ (about 0.05\% of the weights) by minimising the mean entropy of the predictions,
+\begin{equation}
+  \Lent(x) = -\sum_{c=1}^{C} p_c(x)\log p_c(x), \qquad p = \mathrm{softmax}(f_\theta(x)),
+\end{equation}
+with one gradient step per test batch. CoTTA \citep{wang2022cotta} introduced the continual
+protocol (corruptions in sequence, no reset) and showed that TENT degrades over long streams;
+EATA \citep{niu2022eata} limits forgetting by filtering unreliable samples and regularising the
+weights.
+
+\textbf{Sharpness-aware minimisation.} SAM \citep{foret2021sam} prefers flat minima. For a
+loss $\mathcal{L}$ it computes a perturbation
+$\epsilon = \rho\,\nabla\mathcal{L}/\lVert\nabla\mathcal{L}\rVert$ of fixed length $\rho$,
+evaluates the gradient at $\theta+\epsilon$, and applies that gradient to the original
+$\theta$, at the cost of two forward--backward passes per step.
+
+\textbf{SAR.} SAR \citep{niu2023sar} combines three elements: (i) a reliable-sample filter
+that keeps only samples with entropy below $E_0 = 0.4\ln C$; (ii) SAM on the entropy of these
+samples; (iii) a recovery step that resets the model when a moving average of the entropy
+falls below a threshold, a sign of collapse. The perturbation of (ii) is the gradient of
+$\Lent$, whose size goes to zero as $p_{\yhat}\to 1$ (Figure~\ref{fig:grad}).
+
+\textbf{AACE loss.} For a label $\yhat$, AACE \citep{ratchatorn2024aace} builds a target $t$
+that puts zero probability on $\yhat$ and spreads the rest in proportion to the model's own
+probabilities,
+\begin{equation}
+  t_{\yhat} = 0, \qquad t_j = \frac{p_j}{\sum_{k\neq\yhat} p_k}\ \ (j\neq\yhat), \qquad
+  \Laace = \mathrm{KL}(t\,\Vert\,p).
+\end{equation}
+With $t$ treated as a constant, the gradient with respect to the logits is $p-t$, so its
+component on the label logit equals $p_{\yhat}$: it grows towards 1 as the model becomes
+confident, whereas the cross-entropy and entropy gradients vanish (Figure~\ref{fig:grad}).
+The authors use AACE only in SAM's perturbation step of supervised training; their weight
+update uses a standard (label-smoothed) cross-entropy.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.55\textwidth]{fig1_gradient_vs_confidence.png}
+  \caption{Size of the gradient of each loss with respect to the predicted-class logit, as a
+  function of the confidence $p_{\yhat}$ (10 classes, computed from the loss implementations
+  used in this work). The entropy gradient used by SAR vanishes when the model is confident;
+  the AACE gradient grows to 1.}
+  \label{fig:grad}
+\end{figure}
+
+%========================================================================================
+\chapter{Methodology and Experimental Setup}
+%========================================================================================
+
+All methods share the same models, data stream, BN configuration and evaluation; AACE-TTA and
+SAR differ only in the loss that chooses the perturbation.
+
+\section{Datasets, Models and Protocol}
+
+CIFAR-10-C and CIFAR-100-C \citep{hendrycks2019benchmarking} apply 15 corruptions (noise,
+blur, weather and digital types) to the 10,000 test images of CIFAR-10 and CIFAR-100
+\citep{krizhevsky2009cifar}; severity 5, the strongest, is used throughout. Following the
+continual protocol of CoTTA \citep{wang2022cotta}, the 15 corruptions are presented in a fixed
+order as one stream of 150,000 images in batches of 200 (750 adaptation steps) and the model is
+never reset. The \emph{online error} is the percentage of misclassified images, scored on each
+batch \emph{before} the model is updated on it. Four further corruptions provided with the
+datasets (speckle noise, Gaussian blur, spatter, saturate) are never used for testing and serve
+only to choose hyper-parameters.
+
+The source models are the standard RobustBench \citep{croce2021robustbench} checkpoints used by
+the TTA literature: a WideResNet-28-10 \citep{zagoruyko2016wrn} for CIFAR-10 (94.77\% clean
+accuracy) and an AugMix-trained \citep{hendrycks2020augmix} ResNeXt-29 \citep{xie2017resnext}
+for CIFAR-100 (78.89\%). As in TENT, all BN layers use the statistics of the current batch and
+only their $\gamma,\beta$ are updated (17,952 of 36.5 million weights for the WideResNet).
+
+\textbf{Forgetting} (RQ2) is measured after each corruption as the accuracy of a copy of the
+adapted model on all 10,000 clean test images, and reported as the drop from the accuracy
+before adaptation. \textbf{Seeds.} Without randomness the pipeline is fully deterministic; the
+seed therefore shuffles the order of the images \emph{within} each corruption (identically for
+every method), while the order of the corruptions never changes.
+
+\section{AACE-TTA}
+
+For each test batch $x$, with only BN parameters $\theta$ trainable:
+\begin{enumerate}
+  \item compute logits $f_\theta(x)$, the entropy of each sample, and the reliable set
+        $R=\{i:\Lent(x_i)<E_0\}$; take pseudo-labels $\yhat=\arg\max f_\theta(x)$ (no gradient);
+  \item compute the perturbation gradient $g=\nabla_\theta\,\frac{1}{|R|}\sum_{i\in R}
+        \Laace\big(f_\theta(x_i),\yhat_i\big)$;
+  \item perturb the parameters to $\theta+\epsilon$ with $\epsilon=-\rho\,g/\lVert g\rVert$;
+  \item compute the entropy at the perturbed point, filter again, and take the gradient $g_2$
+        of the mean entropy of the reliable samples;
+  \item restore $\theta$ and update it with $g_2$ (SGD, momentum 0.9);
+  \item update the moving average of the entropy and reset the model if it falls below the
+        recovery threshold.
+\end{enumerate}
+Since the AACE target gives zero probability to $\yhat$, \emph{descending} AACE in step 3 lowers
+the confidence in the model's own prediction, i.e.\ it moves to a worse nearby point, which is
+what SAM requires; SAR \emph{ascends} the entropy for the same purpose (the two reference
+implementations use opposite signs for this reason). Descending AACE in the \emph{update}, as my
+original proposal stated, would instead train the model away from its own predictions;
+AACE is therefore used only in step 3, and the update remains fully unsupervised entropy
+minimisation. Steps 1 and 4--6 are identical to SAR, so the comparison isolates the effect of
+the perturbation.
+
+Two forms of the perturbation are compared. The \emph{normalised} form above (as in SAR) has
+length $\rho$ whatever $\lVert g\rVert$ is, so AACE can change only its direction. The
+\emph{unnormalised} form $\epsilon=-\rho\,g$ (the AACE authors' default) lets the larger AACE
+gradient also change its length.
+
+\section{Baselines and the No-SAM Control}
+
+\textbf{Source} evaluates the frozen model. \textbf{TENT} uses Adam (learning rate 0.001), one
+step per batch \citep{wang2021tent}. \textbf{SAR} uses SGD (learning rate 0.00025, momentum
+0.9), $\rho=0.05$, $E_0=0.4\ln C$, and an entropy moving average with factor 0.9; its recovery
+threshold, set for ImageNet in the original work, is rescaled to $0.2\ln C/\ln 1000$, and a
+reset restores both the model and the optimiser state. SAR excludes the last block of its
+ResNet-50 from adaptation; WRN-28-10 and ResNeXt-29 have no counterpart, so all BN layers are
+adapted for every method. \textbf{No SAM} is SAR with $\rho=0$: the perturbation is zero, so
+only filtered entropy minimisation with recovery remains. At $\rho=0$, SAR and AACE-TTA are the
+same algorithm; I verified that both give bit-identical results, which also confirms that
+nothing other than the perturbation differs between the two methods.
+
+\section{Choosing \texorpdfstring{$\rho$}{rho} without Test Data}
+
+The normalised form uses SAR's $\rho=0.05$ for both methods. For the unnormalised form, a grid
+of seven values was run for each method and dataset on the four held-out corruptions only
+(Table~\ref{tab:tune}), together with $\rho=0$ and three shuffled orders of the normalised
+setting to measure run-to-run variation.
+
+\begin{table}[!htbp]
+  \centering
+  \small
+  \caption{Mean error (\%) on the four held-out corruptions. Columns 0.005--0.5 are
+  unnormalised $\rho$; ``norm.'' is the normalised $\rho=0.05$. SD: standard deviation of the
+  normalised setting over three image orders.}
+  \label{tab:tune}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lcccccccccc}
+    \toprule
+    & $\rho=0$ & 0.005 & 0.01 & 0.02 & 0.05 & 0.1 & 0.2 & 0.5 & norm. & SD \\
+    \midrule
+    SAR, C10       & 15.98 & 15.97 & 15.99 & 15.97 & 15.97 & 15.98 & 15.97 & 15.99 & 15.97 & 0.10 \\
+    AACE-TTA, C10  & 15.98 & 15.98 & 15.96 & 15.94 & 15.97 & 15.97 & 15.93 & 15.86 & 15.95 & 0.09 \\
+    SAR, C100      & 29.41 & 29.44 & 29.48 & 29.55 & 29.69 & 29.86 & 29.74 & 29.58 & 29.56 & 0.05 \\
+    AACE-TTA, C100 & 29.41 & 29.39 & 29.41 & 29.41 & 29.62 & 29.77 & 29.72 & 30.51 & 29.39 & 0.03 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On CIFAR-10 the whole grid spans 0.13 points, less than the variation between image orders, so
+$\rho$ has no measurable effect. On CIFAR-100 the error falls as $\rho$ shrinks towards 0, so
+picking the grid minimum would simply converge to the no-SAM control. I therefore chose
+$\rho$ so that the average perturbation length matches the normalised one,
+$\rho = 0.05/\overline{\lVert g\rVert}$, using the mean gradient size on the held-out stream:
+$\rho=0.1$ (SAR, CIFAR-10), $0.02$ (SAR, CIFAR-100) and $0.01$ (AACE-TTA, both). The two forms
+then differ only in whether the perturbation length follows $\lVert g\rVert$ over the stream.
+
+\section{Implementation}
+
+Every method was re-implemented in one PyTorch \citep{paszke2019pytorch} framework, so that
+everything except the adaptation rule is identical. The data stream is bit-identical to
+RobustBench's loader, my AACE loss matches the authors' implementation exactly (difference 0.0
+in loss and gradient), and my SAR gives parameters identical to the official SAR code on a small
+test model. Experiments ran on an NVIDIA RTX 5050 Laptop GPU (8\,GB); a silent spill of GPU
+memory into system RAM, which made runs about 30 times slower without any error, was fixed by
+limiting reserved memory. A full run took 13--18 min for SAR and AACE-TTA (two forward--backward
+passes per step, about twice TENT's cost) and 9--12 min for TENT; the 48 tuning and 36 main runs
+(Table~\ref{tab:settings}) used about 11 GPU hours.
+
+\begin{table}[!htbp]
+  \centering
+  \caption{Settings shared by all methods in the main experiment.}
+  \label{tab:settings}
+  \begin{tabular}{ll}
+    \toprule
+    Setting & Value \\
+    \midrule
+    Models & RobustBench WRN-28-10 (C10), AugMix ResNeXt-29 (C100) \\
+    Adapted parameters & BN scale and shift of all BN layers \\
+    Stream & 15 corruptions, severity 5, batch 200, no reset (750 steps) \\
+    SAR / AACE-TTA & SGD, lr 0.00025, momentum 0.9, filter $E_0=0.4\ln C$ \\
+    Perturbation & normalised $\rho=0.05$; unnormalised matched-length $\rho$ \\
+    TENT & Adam, lr 0.001 \\
+    Seeds & 0, 1, 2 (image order within each corruption) \\
+    Runs & 6 settings $\times$ 2 datasets $\times$ 3 seeds $=36$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%========================================================================================
+\chapter{Results and Analysis}
+%========================================================================================
+
+\section{Baseline Reproduction}
+
+Before testing AACE-TTA, the baselines were checked against published continual results on the
+canonical image order (Table~\ref{tab:repro}). Source matches CoTTA on all 15 corruptions after
+rounding, TENT reproduces the published CIFAR-100 collapse (error rising from 37\% on the first
+corruption to 93\% on the last), and SAR lies within 0.5 points of the value reported by
+\citet{tian2024psmt}. The framework is therefore considered correct.
+
+\begin{table}[!htbp]
+  \centering
+  \caption{Mean continual error (\%) of the re-implemented baselines against published values
+  (not re-run).}
+  \label{tab:repro}
+  \begin{tabular}{lccccl}
+    \toprule
+    & \multicolumn{2}{c}{CIFAR-10-C} & \multicolumn{2}{c}{CIFAR-100-C} & \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    Method & Ours & Published & Ours & Published & Published source \\
+    \midrule
+    Source & 43.52 & 43.5 & 46.44 & 46.4 & \citet{wang2022cotta} \\
+    TENT   & 21.08 & 20.7 & 60.86 & 60.9 & \citet{wang2022cotta} \\
+    SAR    & 20.12 & 20.3 & 32.37 & 31.9 & \citet{tian2024psmt} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Main Comparison}
+
+Table~\ref{tab:main} and Figure~\ref{fig:error} report the main experiment. TENT collapses on
+CIFAR-100-C in every seed (64.65\%, worse than Source's 46.44\%), while SAR, AACE-TTA and the
+no-SAM control remain stable. AACE-TTA has the lowest mean error on both datasets: 32.26\%
+against SAR's 32.48\% on CIFAR-100-C and 20.09\% against 20.12\% on CIFAR-10-C. The
+unnormalised forms are within 0.02 points of their normalised counterparts. The no-SAM
+control, however, is as accurate as AACE-TTA.
+
+\begin{table}[!htbp]
+  \centering
+  \caption{Continual online error and forgetting (drop in clean accuracy after the stream,
+  points), mean $\pm$ std over three seeds. Source does not adapt, so the image order does not
+  change its error.}
+  \label{tab:main}
+  \begin{tabular}{lcccc}
+    \toprule
+    & \multicolumn{2}{c}{CIFAR-10-C} & \multicolumn{2}{c}{CIFAR-100-C} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    Method & Error & Forgetting & Error & Forgetting \\
+    \midrule
+    Source (no adaptation)        & 43.52 & -- & 46.44 & -- \\
+    TENT                          & 20.47 $\pm$0.51 & 8.16 $\pm$0.79 & 64.65 $\pm$1.51 & 73.58 $\pm$1.36 \\
+    SAR (normalised)              & 20.12 $\pm$0.02 & 0.76 $\pm$0.01 & 32.48 $\pm$0.05 & 0.35 $\pm$0.01 \\
+    SAR (unnormalised)            & 20.14 $\pm$0.04 & 0.76 $\pm$0.02 & 32.48 $\pm$0.05 & 0.33 $\pm$0.06 \\
+    \textbf{AACE-TTA (normalised)} & \textbf{20.09} $\pm$0.03 & 0.77 $\pm$0.01 & \textbf{32.26} $\pm$0.03 & 0.34 $\pm$0.04 \\
+    AACE-TTA (unnormalised)       & 20.09 $\pm$0.04 & 0.75 $\pm$0.02 & 32.27 $\pm$0.03 & 0.32 $\pm$0.04 \\
+    No SAM ($\rho=0$)             & 20.12 $\pm$0.04 & 0.75 $\pm$0.01 & 32.29 $\pm$0.01 & 0.31 $\pm$0.10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{fig2_error_per_corruption.png}
+  \caption{Online error on each corruption of the stream (mean of three seeds). The lines of
+  SAR, AACE-TTA and the no-SAM control overlap at this scale.}
+  \label{fig:error}
+\end{figure}
+
+\section{Paired Comparison and the No-SAM Control}
+
+Because all methods see the same images in the same order for a given seed, differences can be
+compared seed by seed and corruption by corruption (Table~\ref{tab:paired},
+Figure~\ref{fig:diff}). On CIFAR-100-C, AACE-TTA is better than SAR in 44 of the 45
+seed--corruption pairs, by 0.17 to 0.24 points per seed. The control explains why: SAR is
+\emph{worse} than no perturbation at all in 41 of 45 pairs (+0.19 points), while AACE-TTA is
+level with it ($-0.03$). On CIFAR-10-C, all differences are a few hundredths of a point, close
+to the run-to-run variation; AACE-TTA is lower than both SAR and the control in every seed, but
+by only 0.03 points.
+
+\begin{table}[!htbp]
+  \centering
+  \caption{Paired differences in mean error (points; negative = first method better), one value
+  per seed, and the number of better/equal/worse seed--corruption pairs out of 45. AACE: AACE-TTA.}
+  \label{tab:paired}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lll}
+    \toprule
+    Comparison & CIFAR-10-C & CIFAR-100-C \\
+    \midrule
+    AACE $-$ SAR (norm.)    & $-0.03,-0.04,-0.02$ (31/8/6) & $-0.24,-0.17,-0.24$ (44/0/1) \\
+    AACE $-$ SAR (unnorm.)  & $-0.06,-0.05,-0.04$ (35/2/8) & $-0.24,-0.20,-0.19$ (44/0/1) \\
+    SAR $-$ No SAM              & $+0.01,+0.01,-0.02$ (17/11/17) & $+0.23,+0.14,+0.19$ (4/0/41) \\
+    AACE $-$ No SAM         & $-0.02,-0.03,-0.04$ (34/4/7) & $-0.01,-0.03,-0.05$ (31/1/13) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{fig3_difference_to_no_sam.png}
+  \caption{Error difference of SAR and AACE-TTA to the no-SAM control on each corruption
+  (large dot: mean over seeds; small dots: individual seeds). Above zero means worse than not
+  perturbing.}
+  \label{fig:diff}
+\end{figure}
+
+\section{Mechanism: Perturbation Size and Direction}
+
+Figure~\ref{fig:norm} shows the size of the perturbation gradient $\lVert g\rVert$ over the
+stream. AACE's is 6--9 times SAR's on CIFAR-10-C and about 3 times on CIFAR-100-C, and it
+declines much less from the first to the last third of the stream ($-14\%$ and $-11\%$, against
+$-24\%$ and $-28\%$ for SAR). Figure~\ref{fig:cos} measures how consistent the perturbation
+direction is, as the cosine similarity between the gradients of consecutive batches. SAR's
+direction is close to random (mean 0.03 on CIFAR-10-C, 0.06 on CIFAR-100-C), while AACE's is
+clearly consistent (0.27 and 0.14). Both observations support RQ3.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{fig4_gradient_norm_stream.png}
+  \caption{Size of the perturbation-loss gradient over the 750 batches (log scale, 25-batch
+  moving average, mean of three seeds).}
+  \label{fig:norm}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{fig5_direction_consistency.png}
+  \caption{Cosine similarity between the perturbation directions of consecutive batches
+  (25-batch moving average, mean of three seeds); 0 means unrelated directions.}
+  \label{fig:cos}
+\end{figure}
+
+\section{Forgetting}
+
+TENT loses 73.6 points of clean accuracy on CIFAR-100 (78.9\% to about 5\%) and 8.2 on
+CIFAR-10 (Table~\ref{tab:main}); SAR, AACE-TTA and the control lose only 0.3--0.8 points and
+are indistinguishable. Recovery resets are not used as a stability measure: the reset uses the
+entropy at the perturbed point, which a perturbation raises, so the count depends on $\rho$
+itself (on CIFAR-10-C, 4--7 resets per run without SAM against 1--3 with it).
+
+%========================================================================================
+\chapter{Discussion, Conclusion and Future Work}
+%========================================================================================
+
+\section{Discussion}
+
+\textbf{The problem is confirmed.} SAR's entropy perturbation behaves as the problem statement
+predicted: its gradient shrinks over the stream and its direction is nearly random from batch
+to batch. On CIFAR-100-C it is even harmful. A plausible reason is that the normalised
+perturbation always has length $\rho$, so a noise-dominated direction is still applied in full
+and the update gradient is measured at an essentially random nearby point; the explanation is
+incomplete, since on CIFAR-10-C the direction is equally inconsistent but causes no harm.
+
+\textbf{What AACE changes.} The AACE perturbation is larger, decays slowly and keeps a consistent
+direction; it removes SAR's harm, so AACE-TTA is more accurate than SAR. It does not beat plain
+filtered entropy minimisation by more than a few hundredths of a point: at batch size 200 the
+sharpness-aware perturbation itself adds little, and letting its length follow $\lVert g\rVert$
+made no difference. Since the no-SAM control is as stable as SAR while TENT collapses, the
+protection against collapse comes from SAR's other components (the filter, the reset or the
+smaller SGD step), not from SAM.
+
+\textbf{Research questions.} RQ1 is supported: AACE-TTA has lower mean error than TENT and SAR
+on both datasets, clearly on CIFAR-100-C and marginally on CIFAR-10-C (where TENT varies strongly
+between seeds and is lower in one of them), but the no-SAM control is equally accurate. RQ2 is supported against TENT (0.34 against 73.58 points forgetting on
+CIFAR-100) but shows no difference to SAR. RQ3 is supported: the AACE perturbation is larger,
+declines less and is far more consistent in direction.
+
+\section{Conclusion}
+
+Under identical conditions, with re-implemented baselines that match published results and
+settings chosen without test data, replacing SAR's entropy perturbation by an AACE perturbation
+computed from pseudo-labels produced the more stable perturbation that motivated the project
+and lowered SAR's error on CIFAR-100-C consistently across seeds and corruptions. A control
+experiment showed that this gain comes from removing the harm done by SAR's perturbation; at
+batch size 200, sharpness-aware perturbation itself gives no clear benefit over filtered entropy
+minimisation.
+
+\section{Limitations}
+
+\begin{itemize}
+  \item Only three seeds and no formal significance test; on CIFAR-10-C the differences are
+        close to the run-to-run variation.
+  \item A single batch size (200); SAR argues that SAM matters most for small batches, which
+        was not tested.
+  \item Two datasets with BN-based CNNs only; ImageNet-C and other normalisation layers were not
+        studied, and the optional baselines EATA and CoTTA were not re-run.
+  \item $\rho$ was chosen on a short four-corruption stream, which may not represent the full
+        15-corruption stream.
+\end{itemize}
+
+\section{Future Work (BTP-II)}
+
+\begin{itemize}
+  \item A batch-size study (16, 32, 64) for SAR, AACE-TTA and the no-SAM control, where the
+        consistent AACE direction may give a real benefit.
+  \item Isolating the source of stability: the control without the filter, without the reset,
+        and TENT with SAR's optimiser.
+  \item A wider $\rho$ sweep on the full stream, and an explanation of why SAR's perturbation
+        harms CIFAR-100-C but not CIFAR-10-C.
+  \item Extension to ImageNet-C, GroupNorm or Transformer backbones (batch size 1), and
+        combination with EATA or CoTTA.
+\end{itemize}
+
+%----------------------------------------------------------------------------------------
+%	BIBLIOGRAPHY
+%----------------------------------------------------------------------------------------
+\vspace{6pt}
+\bibliographystyle{apalike}
+\bibliography{Bibliography}
+
+\end{document}

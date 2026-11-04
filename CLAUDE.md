@@ -748,7 +748,7 @@ limitations / future work, never into the claims.
 ### Not started ⬜
 WP7 A–C (deliberately dropped, future work), WP8 report/thesis.
 
-### ⭐ Immediate next step — the report (WP8)
+### ⭐ Immediate next step — the report (WP8): DRAFT WRITTEN (`report/`), awaiting the student's Overleaf compile and page check (limit 10–12 pages from the Introduction)
 
 Written first person as the student, no timelines, every number from §6 / `results/`, figures
 from `docs/figures/`. Structure agreed in conversation: introduction & problem statement;
@@ -798,6 +798,7 @@ Project page for AACE/FlatFace/EMASAM: <https://www.vip.sc.eng.isct.ac.jp/proj/A
 | **Setup Report** (live document, 16 sections) | <https://claude.ai/code/artifact/f2c6cb44-c3b4-4a3b-b128-15e87c26f4bc> |
 | **Proposal PDF** (6 pages, A4) | `AACE-TTA_BTP_Proposal.pdf` — delivered to the user; not known to be in the repo |
 | Corruption figure | `docs/figures/cifar10c_samples_severity5.png` |
+| **BTP-I report** (LaTeX, self-contained `report` class — the template's `Thesis.cls` was missing on Overleaf; not compiled locally) | `report/main.tex`, `report/Bibliography.bib`, `report/Pictures/` (figs 1–5); upload bundle `report/AACE-TTA_report_overleaf.zip`. Title: *AACE-TTA: An Adaptive Adversarial Cross-Entropy Perturbation for Sharpness-Aware Continual Test-Time Adaptation*; student Thatisetti Sai Vivek (23EC39046), supervisor Prof. Prabir Kumar Biswas, E&ECE, Autumn 2026-27 |
 | Verification logs | `docs/verification/1_gpu.txt` … `5_end_to_end.txt` |
 
 The proposal PDF contains: Introduction, Background (with the entropy/AACE equations and a

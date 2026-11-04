@@ -486,6 +486,10 @@ reference's target sums to 1 + pp_adv, a quirk not worth replicating. Result (E1
    with a colour-vision validator (blue / orange / aqua pass; aqua below 3:1 contrast, so every
    line is named in a legend). Each figure was rendered and inspected; label collisions, wide titles
    and a percentage computed on smoothed instead of raw values were fixed.
+3. BTP-I report drafted in `report/` with the student's IIT KGP `Thesis`-class template, structured like a
+   classmate's approved report (Introduction, Background, Methodology, Results, Discussion/Conclusion/
+   Limitations/Future Work (BTP-II), Bibliography). No local LaTeX install: checked only by script
+   (environments, braces, citations, refs, images). Fig 6 left out to fit the page limit.
 
 ---
 
