@@ -2,7 +2,8 @@
 Runs one test-time adaptation experiment, fully described by a YAML config.
 Streams the 15 corruptions back-to-back (no reset), reports the online error
 per corruption and the mean, measures clean accuracy (forgetting) after each
-corruption, and saves everything to results/<config name>.csv.
+corruption, and saves everything to results/<group>/<config name>.csv
+(see src/utils/paths.py and results/README.md for the subfolder layout).
 
 Everything printed is also written to logs/<config name>.log, so a long run can
 be watched from a second terminal:   Get-Content logs\\tent_cifar10.log -Wait
@@ -37,6 +38,7 @@ from src.methods.source import Source
 from src.methods.tent import Tent
 from src.utils.forgetting import bn_source_stats, clean_accuracy
 from src.utils.metrics import ErrorMeter
+from src.utils.paths import result_csv_path
 from src.utils.seed import set_seed
 
 NUM_CLASSES = {"cifar10": 10, "cifar100": 100}
@@ -184,7 +186,8 @@ log(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB allo
 if args.max_batches:
     log("QUICK TEST finished: results NOT saved")
 else:
-    out = ROOT / "results" / f"{args.config.stem}.csv"
+    out = result_csv_path(args.config.stem, dataset=cfg["dataset"])
+    out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["corruption", "error", "clean_acc", "clean_acc_source_stats"])
@@ -194,7 +197,7 @@ else:
             a, b = clean.get(c, (None, None))
             writer.writerow([c, f"{e:.2f}", fmt(a), fmt(b)])
         writer.writerow(["mean", f"{meter.mean_error():.2f}", "", ""])
-    out_batches = ROOT / "results" / f"{args.config.stem}_batches.csv"
+    out_batches = result_csv_path(args.config.stem, dataset=cfg["dataset"], batches=True)
     with open(out_batches, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(batch_rows[0]))
         writer.writeheader()

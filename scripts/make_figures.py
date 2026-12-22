@@ -1,7 +1,8 @@
 """
 Report figures (WP7 D). Reads only results that already exist - the WP6 main runs
-(results/main_seed{0,1,2}_*.csv and *_batches.csv) and the Source runs - plus one
-analytic figure from src/losses; no adaptation is run. Writes PNGs to docs/figures/.
+(results/main/{cifar10,cifar100}/main_seed{0,1,2}_*.csv and *_batches.csv) and the Source
+runs (results/baselines/source_*.csv) - plus one analytic figure from src/losses; no
+adaptation is run. Writes PNGs to docs/figures/.
 
 Every curve is the mean over the 3 seeds. Colours follow the entity in every figure:
 AACE / AACE-TTA blue, entropy / SAR orange, no-SAM control aqua, TENT and references gray.
@@ -26,6 +27,7 @@ sys.path.insert(0, str(ROOT))                                   # project root, 
 from src.datasets.cifar_c import CORRUPTIONS
 from src.losses.aace import aace
 from src.losses.entropy import entropy
+from src.utils.paths import result_csv_path
 
 OUT = ROOT / "docs" / "figures"
 SEEDS = (0, 1, 2)
@@ -55,12 +57,12 @@ plt.rcParams.update({
 
 
 def summary(stem):
-    """results/<stem>.csv -> {corruption: row}."""
-    return {r["corruption"]: r for r in csv.DictReader(open(ROOT / "results" / f"{stem}.csv"))}
+    """Summary CSV for <stem> -> {corruption: row}."""
+    return {r["corruption"]: r for r in csv.DictReader(open(result_csv_path(stem)))}
 
 def batches(stem, column):
-    """One column of results/<stem>_batches.csv as floats (NaN where empty)."""
-    rows = csv.DictReader(open(ROOT / "results" / f"{stem}_batches.csv"))
+    """One column of the *_batches.csv for <stem> as floats (NaN where empty)."""
+    rows = csv.DictReader(open(result_csv_path(stem, batches=True)))
     return np.array([float(r[column]) if r[column] not in ("", "nan") else math.nan for r in rows])
 
 def over_seeds(ds, setting, fn):

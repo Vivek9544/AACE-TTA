@@ -3,7 +3,7 @@ Runs a list of experiment configs back-to-back, unattended, each in its own
 `python scripts/run_tta.py <config>` process (so one failure cannot affect the
 next run, and GPU memory is fully released between runs).
 
-A config whose results/<name>.csv already exists is SKIPPED, so an interrupted
+A config whose output CSV in results/ already exists is SKIPPED, so an interrupted
 queue can simply be started again; pass --force to rerun everything.
 Wildcards are expanded here (PowerShell does not expand them for Python).
 
@@ -20,10 +20,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))                                   # project root, so "src" imports
+from src.utils.paths import result_csv_path
 
 parser = argparse.ArgumentParser(description="Run several TTA configs one after another.")
 parser.add_argument("configs", nargs="+", help="config files or wildcard patterns")
-parser.add_argument("--force", action="store_true", help="rerun even if results/<name>.csv exists")
+parser.add_argument("--force", action="store_true", help="rerun even if the results CSV already exists")
 parser.add_argument("--max-batches", type=int, default=0, metavar="N",
                     help="pass --max-batches N to every run (smoke test; nothing is saved)")
 args = parser.parse_args()
@@ -40,8 +42,8 @@ def log(message):
     queue_log.flush()
 
 def mean_error(config):
-    """The 'mean' row of results/<name>.csv, or None."""
-    path = ROOT / "results" / f"{config.stem}.csv"
+    """The 'mean' row of the config's results CSV, or None."""
+    path = result_csv_path(config.stem)
     if not path.exists():
         return None
     rows = {row["corruption"]: row for row in csv.DictReader(open(path))}

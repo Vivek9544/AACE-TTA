@@ -18,6 +18,9 @@ third_party/
 results/**/*.pt
 results/**/*.npy
 
+# ---- Microsoft Office temporary lock files ----
+~$*
+
 # ---- Windows system files ----
 Thumbs.db
 desktop.ini
